@@ -19,6 +19,95 @@ function Card({ title, hint, children }) {
   );
 }
 
+const TG = {
+  hi: {
+    title: 'Telegram पर सूचना (सिर्फ़ मालिक)',
+    hint: 'शाम का सारांश, मंज़ूरी के इंतज़ार में नए कारीगर, और जाँचनी वाली ख़रीद — सीधे आपके Telegram पर।',
+    off: 'अभी बंद है। Railway के Variables में TELEGRAM_BOT_TOKEN डालिए (बॉट @BotFather से बनता है), फिर यह पेज दोबारा खोलिए।',
+    connect: 'Telegram जोड़ें',
+    openLink: 'Telegram खोलिए और Start दबाइए',
+    waiting: 'Start दबाने के बाद “जाँचें” दबाइए (10 मिनट तक मान्य)।',
+    check: 'जाँचें',
+    connected: 'जुड़ा हुआ है ✅',
+    test: 'टेस्ट सूचना भेजें',
+    sent: 'भेज दी — Telegram देखिए।',
+    failed: 'नहीं हो पाया। दोबारा कोशिश कीजिए।',
+    disconnect: 'हटाएँ',
+  },
+  en: {
+    title: 'Telegram alerts (owner only)',
+    hint: 'Evening summary, new workers waiting for approval, and purchases to check — straight to your Telegram.',
+    off: 'Off for now. Add TELEGRAM_BOT_TOKEN in Railway Variables (create the bot with @BotFather), then reopen this page.',
+    connect: 'Connect Telegram',
+    openLink: 'Open Telegram and tap Start',
+    waiting: 'After tapping Start, press “Check” (the link works for 10 minutes).',
+    check: 'Check',
+    connected: 'Connected ✅',
+    test: 'Send a test alert',
+    sent: 'Sent — check Telegram.',
+    failed: 'That did not work. Please try again.',
+    disconnect: 'Disconnect',
+  },
+};
+
+/** Owner-only Telegram alerts: connect once with a t.me link (server/telegram.js). */
+function TelegramCard() {
+  const { state } = useStore();
+  const T = TG[state.lang === 'en' ? 'en' : 'hi'];
+  const [info, setInfo] = useState(null);
+  const [link, setLink] = useState(null);
+  const [note, setNote] = useState(null);
+  const load = () =>
+    api
+      .telegram()
+      .then((r) => r.ok && setInfo(r))
+      .catch(() => {});
+  useEffect(() => {
+    load();
+  }, []);
+  const run = async (fn, okText) => {
+    setNote(null);
+    try {
+      const r = await fn();
+      if (!r.ok) return setNote({ ok: false, text: T.failed });
+      if (r.link) setLink(r.link);
+      if (okText) setNote({ ok: true, text: okText });
+      load();
+    } catch {
+      setNote({ ok: false, text: T.failed });
+    }
+  };
+  if (!info) return null;
+  return (
+    <Card title={T.title} hint={T.hint}>
+      {!info.enabled ? (
+        <p className="text-sm text-slate-600">{T.off}</p>
+      ) : info.connected ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold text-emerald-700">{T.connected}</span>
+          <Button variant="primary" onClick={() => run(api.telegramTest, T.sent)}>
+            {T.test}
+          </Button>
+          {!info.fromEnv && <Button onClick={() => run(api.telegramDisconnect)}>{T.disconnect}</Button>}
+        </div>
+      ) : link ? (
+        <div className="space-y-2">
+          <a href={link} target="_blank" rel="noreferrer" className="inline-block rounded-md bg-sky-600 px-3 py-2 text-sm font-semibold text-white">
+            {T.openLink}
+          </a>
+          <p className="text-sm text-slate-600">{T.waiting}</p>
+          <Button onClick={load}>{T.check}</Button>
+        </div>
+      ) : (
+        <Button variant="primary" onClick={() => run(api.telegramConnect)}>
+          {T.connect}
+        </Button>
+      )}
+      {note && <p className={`mt-2 text-sm ${note.ok ? 'text-emerald-700' : 'text-red-700'}`}>{note.text}</p>}
+    </Card>
+  );
+}
+
 /** The factory join code new worker phones enter once (separate from the owner PIN). */
 function JoinCodeCard() {
   const { state } = useStore();
@@ -194,6 +283,7 @@ export default function DataPage() {
           </form>
         </Card>
         <JoinCodeCard />
+        <TelegramCard />
         <Card title={S.lockDevice} hint={S.lockHint}>
           <Button onClick={lock}>🔒 {S.lockDevice}</Button>
         </Card>

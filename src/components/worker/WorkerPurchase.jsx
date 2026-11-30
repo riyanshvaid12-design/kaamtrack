@@ -7,7 +7,7 @@ import { joinUi } from '../../lib/i18nJoin.js';
 import { api } from '../../lib/sync.js';
 import { workerToken } from '../../lib/workerLock.js';
 import { workerCloud } from '../../lib/cloudVoice.js';
-import { LOCALES, ensureMicPermission, listen, recognitionSupported, speak, stopAll } from '../../lib/voice.js';
+import { LOCALES, ensureMicPermission, listen, speak, stopAll } from '../../lib/voice.js';
 import { itemLabel, purchaseAnswer, purchaseRow, purchaseSpeech, purchaseTurn, purchasesToCheck } from '../../lib/voicePurchase.js';
 import { canConfirmPurchases } from '../../lib/workerJoin.js';
 import { IconCheck, IconMic } from '../icons.jsx';
@@ -147,18 +147,12 @@ export default function WorkerPurchase({ worker }) {
             </ol>
           )}
           {interim && <p className="rounded-xl border-2 border-dashed border-red-300 bg-red-50 px-3 py-2 text-base text-red-900">{interim}</p>}
-          {recognitionSupported ? (
-            <button
-              type="button"
-              onClick={phase === 'idle' ? () => talk() : halt}
-              className={`inline-flex h-16 w-full items-center justify-center gap-3 rounded-2xl text-lg font-bold text-white shadow-md transition active:scale-[0.98] ${
-                phase === 'listening' ? 'animate-pulse bg-red-600' : phase === 'speaking' ? 'bg-rani-600' : 'bg-kesar-600 hover:bg-kesar-700'
-              }`}
-            >
-              <IconMic className="size-7" /> {phase === 'idle' ? J.buyTap : J.stop}
+          {/* One mic for everything: purchases are said into the big production mic (reportSession hands them here). */}
+          <p className="rounded-lg bg-kesar-50 px-3 py-2 text-sm font-semibold text-kesar-900">{J.buyOneMic}</p>
+          {phase !== 'idle' && (
+            <button type="button" onClick={halt} className={`${ui.btnSecondary} h-12 w-full`}>
+              {J.stop}
             </button>
-          ) : (
-            <p className={`rounded-md border p-3 text-sm ${ui.tone.warn}`}>{J.micNo}</p>
           )}
           <form onSubmit={sendTyped} className="flex gap-2">
             <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={J.buyType} className="h-12 min-w-0 flex-1 rounded-lg border border-slate-200 px-3 text-base" />

@@ -132,7 +132,7 @@ export function useReportSession() {
     if (typeof window === 'undefined' || ref.current.asking != null || ref.current.pending != null) return false;
     const st = getLatest();
     const me = (st?.workers ?? []).find((x) => x.id === (ref.current.identity ?? lockedWorker()));
-    if (!me || !canPurchase(me) || !['purchase', 'order', 'receive'].includes(purchaseKind(text, st))) return false;
+    if (!me || !canPurchase(me) || !['purchase', 'order', 'receive', 'stockQuery', 'supplierQuery'].includes(purchaseKind(text, st))) return false;
     window.dispatchEvent(new CustomEvent('kaamtrack:purchase', { detail: { text } }));
     return true;
   };

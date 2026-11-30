@@ -24,6 +24,7 @@
 //   POST /api/worker/purchase-confirm        Supervisor: check a Store purchase and add its rate
 //   POST /api/worker/task                    Supervisor: give a worker a task (the owner uses /api/event)
 //   GET  /api/voice/status, POST /api/voice/transcribe   optional AI voice (Groq Whisper, see server/stt.js)
+//   /api/owner/telegram…                     optional Telegram alerts for the owner (server/telegram.js)
 import express from 'express';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -37,6 +38,8 @@ import { createOwnerPin } from './ownerPin.js';
 import { applySetupPatch, checkPatch } from '../src/lib/setupPatch.js';
 import { mountAi } from './ai.js';
 import { mountStt } from './stt.js';
+import { createTelegram } from './telegram.js';
+import { itemLabel } from '../src/lib/voicePurchase.js';
 import { createWorkerAccess } from './workerAccess.js';
 import { canConfirmPurchases, canPurchase, checkSignup, isPending, isRejected, signupWorker } from '../src/lib/workerJoin.js';
 import { buildPurchase, confirmPatch } from '../src/lib/voicePurchase.js';
@@ -287,6 +290,8 @@ app.post('/api/join', (req, res) => {
   const worker = signupWorker(body, state.workers);
   saveSetupNow({ ...pickSetup(state), workers: [...state.workers, worker] });
   console.log(`[join] new worker #${worker.id} ${worker.name.hi} — waiting for the owner`);
+  telegram?.send(`🆕 नया कारीगर: ${worker.name?.hi || worker.name?.en || `#${worker.id}`} (#${worker.id}) — आपकी मंज़ूरी का इंतज़ार।
+KaamTrack खोलकर मंज़ूर करें।`);
   res.status(201).json({ ok: true, worker, token: access.issueToken(worker.id) });
 });
 
@@ -320,6 +325,11 @@ app.post('/api/worker/purchase', (req, res) => {
   const built = buildPurchase(req.body?.kind, req.body?.row, state, w);
   if (built.error) return res.status(400).json({ ok: false, code: built.error });
   saveSetupNow({ ...pickSetup(state), [built.sheet]: [...(state[built.sheet] ?? []), built.row] });
+  if (built.row?.toCheck) {
+    const x = built.row;
+    const by = w.name?.hi || w.name?.en || `#${w.id}`;
+    telegram?.send(`🧾 ख़रीद जाँचनी है: ${x.qty ?? ''} ${x.unit ?? ''} ${itemLabel(x.item, 'hi')}${x.party ? ` · ${x.party}` : ''}${x.rate !== '' && x.rate != null ? ` · ₹${x.rate}` : ''} — ${by} ने दर्ज की।`);
+  }
   res.status(201).json({ ok: true, sheet: built.sheet, row: built.row });
 });
 
@@ -360,6 +370,8 @@ app.post('/api/worker/task', (req, res) => {
 
 // ---------- owner voice assistant: optional AI fallback (only with GROQ_API_KEY) ----------
 mountAi(app, () => state, requireOwner);
+const telegram = createTelegram({ dataDir: DATA_DIR, getState: () => state });
+telegram.mount(app, requireOwner);
 
 // ---------- AI voice: Groq Whisper speech-to-text for phone mics (only with GROQ_API_KEY) ----------
 // The owner (PIN) or an approved worker's phone (its sign-up token) may send a clip.

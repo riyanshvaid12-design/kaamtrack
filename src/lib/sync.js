@@ -70,6 +70,11 @@ export const api = {
   join: (body) => request('/api/join', { method: 'POST', body: JSON.stringify(body) }),
   joinCode: () => request('/api/owner/join-code'),
   setJoinCode: (code) => request('/api/owner/join-code', { method: 'POST', body: JSON.stringify({ code }) }),
+  // Optional Telegram alerts for the owner (server/telegram.js).
+  telegram: () => request('/api/owner/telegram'),
+  telegramConnect: () => request('/api/owner/telegram/connect', { method: 'POST' }),
+  telegramTest: () => request('/api/owner/telegram/test', { method: 'POST' }),
+  telegramDisconnect: () => request('/api/owner/telegram/disconnect', { method: 'POST' }),
   workerPurchase: (body) => request('/api/worker/purchase', { method: 'POST', body: JSON.stringify(body) }),
   workerTask: (body) => request('/api/worker/task', { method: 'POST', body: JSON.stringify(body) }),
   confirmPurchase: (body) => request('/api/worker/purchase-confirm', { method: 'POST', body: JSON.stringify(body) }),

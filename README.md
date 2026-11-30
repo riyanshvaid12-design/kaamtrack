@@ -153,13 +153,26 @@ Railway builds the `Dockerfile` as it is. In the Railway project:
    | `HTTPS` | `0` | Railway already serves the app over https; the extra self-signed port isn't needed |
    | `GROQ_API_KEY` | your key | optional, turns on AI answers in the owner assistant |
    | `TZ` | `Asia/Kolkata` | already the image default; set it only to change it |
-
-   Don't set `PORT`: Railway provides it and the server reads it.
+   | `PORT` | `3000` | must match the port the generated domain points at (Railway otherwise injects 8080 → 502) |
+   | `TELEGRAM_BOT_TOKEN` | from @BotFather | optional, owner alerts on Telegram (see below) |
 4. **Settings → Networking → Generate Domain.** That https address works on phones, mic included.
 5. Open it, go to **Owner**, and **change the PIN from `1234` straight away**. The link is public, and
    while the PIN is the default anyone could reset the demo data.
 
 The first start seeds the demo factory into the volume. Later deploys keep the data.
+
+### Optional: Telegram alerts for the owner
+
+With `TELEGRAM_BOT_TOKEN` set, the owner gets these on Telegram: the evening summary at the set time
+(late orders, purchases to check, short handovers, tasks behind, workers waiting), a new worker waiting
+for approval, and a Store purchase that needs checking. Without the token nothing changes.
+
+1. In Telegram, message **@BotFather** → `/newbot` → pick a name → copy the token it gives.
+2. Railway → the service → **Variables** → add `TELEGRAM_BOT_TOKEN` with that token. Never paste it in a chat.
+3. After the redeploy: KaamTrack → **Owner → Data & PIN → Telegram alerts → Connect Telegram** → tap the
+   link → **Start** in Telegram → back in the app press **Check** and **Send a test alert**.
+
+(`TELEGRAM_CHAT_ID` can be set instead of step 3. The connected chat is saved in `data/telegram.json`.)
 
 ### Optional: AI answers for the owner assistant (Groq)
 
