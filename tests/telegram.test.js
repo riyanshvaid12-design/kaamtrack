@@ -155,7 +155,7 @@ test('the owner asks by text and by voice note; strangers get nothing', async ()
     assert.ok(sent.every((m) => m.chat_id === '4242'), 'only the owner chat is answered');
     assert.ok(texts.includes('जवाब: stock kitna hai?'));
     assert.ok(texts.some((t) => t.startsWith('🎙️ “आज कितना बना”') && t.endsWith('जवाब: आज कितना बना')));
-    assert.ok(texts.some((t) => /आज कितना बना\?/.test(t) && t.includes('/summary')), 'help text');
+    assert.ok(texts.some((t) => /आज कितना बना\?/.test(t) && t.includes('/briefing')), 'help text');
     assert.deepEqual(heardAudio, [['OggS-fake-voice', 'audio/ogg']]);
     assert.deepEqual(asked.sort(), ['stock kitna hai?', 'आज कितना बना'].sort());
   } finally {

@@ -2,13 +2,14 @@
 // dashboard's summary card or in Business setup). Once a day, when that time has come and an owner
 // page is open (or opens later that evening):
 //   • a phone/browser notification (if the owner allowed notifications) — tapping it opens the app;
-//   • always, a banner on the owner pages with "WhatsApp पर भेजें" (wa.me, summary typed in —
-//     the owner picks the chat and presses send; nothing is sent automatically) and "सुनिए".
+//   • always, a banner on the owner pages with "Telegram पर भेजें" (to the owner's connected chat;
+//     the server also sends it there by itself at the summary time) and "सुनिए".
 // Nothing is written to the ledger or setup here.
 import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useStore } from '../../lib/store.jsx';
-import { eveningSummary, summaryDue, timeLabel, whatsappLink } from '../../lib/eveningSummary.js';
+import { eveningSummary, summaryDue, timeLabel } from '../../lib/eveningSummary.js';
+import { api } from '../../lib/sync.js';
 import { summaryTime } from '../../lib/voiceTask.js';
 import { toSpeech } from '../../lib/ownerAssistant.js';
 import { LOCALES, speak, stopAll } from '../../lib/voice.js';
@@ -20,7 +21,11 @@ export const EVENING_COPY = {
     title: 'शाम का सारांश तैयार है',
     listen: 'सुनिए',
     stop: 'रोकें',
-    whatsapp: 'WhatsApp पर भेजें',
+    telegram: 'Telegram पर भेजें',
+    telegramBusy: 'भेज रहे हैं…',
+    telegramSent: '✓ Telegram पर भेज दिया',
+    telegramNotConnected: 'Telegram जुड़ा नहीं है — डेटा और PIN में जोड़िए।',
+    telegramError: 'नहीं भेज सके, फिर कोशिश कीजिए।',
     close: 'बंद करें',
     notifyOn: 'फ़ोन पर सूचना चालू करें',
     notifyOnHint: 'हर शाम सारांश की सूचना आएगी (ऐप खुला या फ़ोन की होम-स्क्रीन पर लगा हो)।',
@@ -32,7 +37,11 @@ export const EVENING_COPY = {
     title: 'Evening summary is ready',
     listen: 'Listen',
     stop: 'Stop',
-    whatsapp: 'Send on WhatsApp',
+    telegram: 'Send to Telegram',
+    telegramBusy: 'Sending…',
+    telegramSent: '✓ Sent to Telegram',
+    telegramNotConnected: 'Telegram is not connected — connect it in Data & PIN.',
+    telegramError: 'Could not send, try again.',
     close: 'Close',
     notifyOn: 'Turn on phone notifications',
     notifyOnHint: 'You will get the summary every evening (with the app open or added to the home screen).',
@@ -192,15 +201,41 @@ export default function EveningSummary() {
         ))}
       </ul>
       <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-4 py-3">
-        <a href={whatsappLink(s.text)} target="_blank" rel="noopener noreferrer" className={`${ui.btnSuccess} h-10 px-4 text-sm`}>
-          {C.whatsapp}
-        </a>
+        <TelegramButton lang={lang} />
         <button type="button" onClick={() => toggle(s.speech)} className={`${ui.btnSecondary} h-10 px-4 text-sm`}>
           {speaking ? C.stop : C.listen}
         </button>
         <NotifyButton lang={lang} />
       </div>
     </section>
+  );
+}
+
+/**
+ * "Telegram पर भेजें": the summary goes to the owner's connected Telegram chat right now (it also
+ * goes there by itself at the summary time). Not connected → says where to connect.
+ */
+export function TelegramButton({ lang, className = '' }) {
+  const C = EVENING_COPY[lang];
+  const [state, setState] = useState('idle'); // idle | busy | sent | not-connected | error
+  const send = async () => {
+    setState('busy');
+    try {
+      const r = await api.telegramBriefing(lang);
+      setState(r.ok ? 'sent' : r.code === 'not-connected' || r.code === 'no-token' ? 'not-connected' : 'error');
+    } catch {
+      setState('error');
+    }
+  };
+  return (
+    <span className={`inline-flex flex-wrap items-center gap-2 ${className}`}>
+      <button type="button" disabled={state === 'busy'} onClick={send} className={`${ui.btnPrimary} h-10 px-4 text-sm`}>
+        ✈️ {state === 'busy' ? C.telegramBusy : C.telegram}
+      </button>
+      {state === 'sent' && <span className="text-xs font-medium text-emerald-700">{C.telegramSent}</span>}
+      {state === 'not-connected' && <span className="text-xs text-amber-800">{C.telegramNotConnected}</span>}
+      {state === 'error' && <span className="text-xs text-red-700">{C.telegramError}</span>}
+    </span>
   );
 }
 

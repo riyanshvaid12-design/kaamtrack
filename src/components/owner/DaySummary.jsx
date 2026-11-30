@@ -1,12 +1,11 @@
 // Owner dashboard: today's summary in plain words (the same briefing the voice assistant speaks),
-// with "Listen" (read aloud) and "Share" (WhatsApp / the phone's share sheet) so the owner, or
-// whoever is at the unit, can send it on. Read-only: nothing is written anywhere.
+// with "Listen" (read aloud) and "Send to Telegram" (the owner's connected chat). Read-only: nothing is written anywhere.
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../lib/store.jsx';
 import * as biz from '../../lib/business.js';
 import { answerOwner, toSpeech } from '../../lib/ownerAssistant.js';
 import { eveningSummary, summaryDue } from '../../lib/eveningSummary.js';
-import { NotifyButton, SummaryTimeField } from './EveningSummary.jsx';
+import { NotifyButton, SummaryTimeField, TelegramButton } from './EveningSummary.jsx';
 import { LOCALES, speak, stopAll } from '../../lib/voice.js';
 import { Button } from '../ui/parts.jsx';
 import { ui } from '../ui/tokens.js';
@@ -18,7 +17,6 @@ const COPY = {
     desc: 'आवाज़ से आई एंट्री से अपने-आप बना।',
     listen: 'सुनिए',
     stop: 'रोकें',
-    share: 'WhatsApp पर भेजें',
     head: (name, date) => `${name} — ${date} का सारांश`,
   },
   en: {
@@ -27,7 +25,6 @@ const COPY = {
     desc: 'Built automatically from the voice entries.',
     listen: 'Listen',
     stop: 'Stop',
-    share: 'Share on WhatsApp',
     head: (name, date) => `${name} — summary for ${date}`,
   },
 };
@@ -70,16 +67,6 @@ export default function DaySummary() {
     }
   }
 
-  function share() {
-    const date = new Date().toLocaleDateString(lang === 'hi' ? 'hi-IN' : 'en-IN', { day: 'numeric', month: 'short' });
-    const text = `${C.head(state.business?.name || 'KaamTrack', date)}\n\n${answer.text}`;
-    if (navigator.share && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
-      navigator.share({ text }).catch(() => {});
-      return;
-    }
-    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
-  }
-
   return (
     <section className={`${ui.card} mb-5 min-w-0`}>
       <header className={ui.cardHeader}>
@@ -92,9 +79,7 @@ export default function DaySummary() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button onClick={listen}>{speaking ? C.stop : C.listen}</Button>
-          <Button variant="primary" onClick={share}>
-            {C.share}
-          </Button>
+          <TelegramButton lang={lang} />
           <NotifyButton lang={lang} quiet />
         </div>
       </header>

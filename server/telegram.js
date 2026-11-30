@@ -64,7 +64,7 @@ const HELP_TEXT = [
   '• Mehta का ऑर्डर कहाँ है?',
   '• स्टॉक कितना है? रेशम कितना बचा?',
   '• इस हफ़्ते की मज़दूरी?  • आज के टास्क?',
-  '/summary — आज का सारांश अभी',
+  '/briefing — आज का सारांश अभी (शाम को अपने-आप भी आता है)',
 ].join(String.fromCharCode(10));
 
 const inr = (v) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(v) || 0);
@@ -173,7 +173,7 @@ export function createTelegram({ dataDir, getState, now = () => new Date(), brai
     }
     if (!brain || !chatId() || from !== chatId()) return; // only the owner's own chat is answered
     if (/^\/(start|help)\b/.test(text)) return void send(HELP_TEXT);
-    if (/^\/summary\b|^(summary|सारांश)$/i.test(text)) {
+    if (/^\/(summary|briefing)\b|^(summary|briefing|सारांश|ब्रीफ़िंग|ब्रीफिंग)$/i.test(text)) {
       let sum = '';
       try {
         sum = eveningSummary(getState(), 'hi', now()).text;
@@ -275,6 +275,20 @@ export function createTelegram({ dataDir, getState, now = () => new Date(), brai
     app.post('/api/owner/telegram/test', requireOwner, async (req, res) => {
       const ok = await send('🔔 KaamTrack टेस्ट सूचना — सब ठीक है।\nKaamTrack test alert — all good.');
       res.status(ok ? 200 : 400).json({ ok, code: ok ? undefined : 'not-sent' });
+    });
+    // "Send to Telegram" on the dashboard: today's briefing / evening summary to the owner's chat now.
+    app.post('/api/owner/telegram/briefing', requireOwner, async (req, res) => {
+      if (!telegramEnabled()) return res.status(400).json({ ok: false, code: 'no-token' });
+      if (!chatId()) return res.status(400).json({ ok: false, code: 'not-connected' });
+      const lang = req.body?.lang === 'en' ? 'en' : 'hi';
+      let text = '';
+      try {
+        text = eveningSummary(getState(), lang, now()).text;
+      } catch (e) {
+        console.warn('[telegram] briefing failed:', e.message);
+      }
+      const ok = await send(text);
+      res.status(ok ? 200 : 502).json({ ok, code: ok ? undefined : 'not-sent' });
     });
     app.post('/api/owner/telegram/disconnect', requireOwner, (req, res) => {
       delete saved.chatId;
