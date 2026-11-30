@@ -159,7 +159,7 @@ export function useReportSession() {
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json', ...auth.headers },
         body: JSON.stringify({ text }),
-        signal: AbortSignal.timeout?.(4000),
+        signal: AbortSignal.timeout?.(8000), // Gemini first, then Groq as backup: leave time for both
       });
       r = await res.json();
     } catch {
@@ -179,12 +179,12 @@ export function useReportSession() {
     const stageWords = stage ? ` ${stage.name?.hi ?? ''}` : '';
     if (r.intent === 'receive') {
       const n = pos(e.received) ?? pos(rules.received);
-      return `${design}${stageWords}${sizeWords}${n ? ` के ${n} पीस` : ''} मिले`.replace(/s+/g, ' ').trim();
+      return `${design}${stageWords}${sizeWords}${n ? ` के ${n} पीस` : ''} मिले`.replace(/\s+/g, ' ').trim();
     }
     const good = pos(e.good) ?? pos(rules.good);
     const bad = pos(e.rejected) ?? pos(rules.rejected);
     const reason = e.reason ?? rules.reason ?? '';
-    return `${design}${stageWords}${sizeWords}${good ? ` ${good} पीस हो गए` : ''}${bad ? `, ${bad} रिजेक्ट ${reason}` : ''}`.replace(/s+/g, ' ').trim();
+    return `${design}${stageWords}${sizeWords}${good ? ` ${good} पीस हो गए` : ''}${bad ? `, ${bad} रिजेक्ट ${reason}` : ''}`.replace(/\s+/g, ' ').trim();
   };
 
   const resetEntry = () => {

@@ -17,7 +17,7 @@ const MODEL = () => (process.env.GROQ_UNDERSTAND_MODEL || 'openai/gpt-oss-20b').
 const TIMEOUT_MS = () => Number(process.env.GROQ_UNDERSTAND_TIMEOUT_MS) || 5000;
 // Work entries need speed most: the small model is ~0.5 s and as accurate on these short sentences.
 const ENTRY_MODEL = () => (process.env.GROQ_ENTRY_MODEL || 'openai/gpt-oss-20b').trim();
-const ENTRY_TIMEOUT_MS = () => Number(process.env.GROQ_ENTRY_TIMEOUT_MS) || 3500;
+const ENTRY_TIMEOUT_MS = () => Number(process.env.GROQ_ENTRY_TIMEOUT_MS) || 3000;
 
 const pad = (n) => String(n).padStart(2, '0');
 const isoDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
