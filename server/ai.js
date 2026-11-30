@@ -26,7 +26,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 })();
 
 const KEY = () => (process.env.GROQ_API_KEY || '').trim();
-const MODEL = () => (process.env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim();
+const MODEL = () => (process.env.GROQ_MODEL || 'openai/gpt-oss-120b').trim();
 const TIMEOUT_MS = Number(process.env.GROQ_TIMEOUT_MS) || 6000;
 const URL = process.env.GROQ_API_URL || 'https://api.groq.com/openai/v1/chat/completions';
 
@@ -146,7 +146,8 @@ export async function askAi(question, state, lang = 'hi', ip = '') {
       body: JSON.stringify({
         model: MODEL(),
         temperature: 0.2,
-        max_tokens: 220,
+        max_tokens: 800,
+        ...(/gpt-oss/.test(MODEL()) ? { reasoning_effort: 'low', include_reasoning: false } : {}),
         messages: [
           { role: 'system', content: systemPrompt(lang) },
           { role: 'user', content: `FACTORY DATA (JSON):\n${factorySummary(state, lang)}\n\nOWNER'S QUESTION:\n${q}` },

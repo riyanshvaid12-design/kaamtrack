@@ -392,9 +392,8 @@ export const suggestions = (lang) => SUGGEST[lang] ?? SUGGEST.hi;
 export const greeting = (lang, owner) =>
   lang === 'en' ? `Namaste${owner ? ` ${owner}` : ''}! How can I help you?` : `नमस्ते${owner ? ` ${owner} जी` : ''}! मैं आपकी क्या मदद कर सकता हूँ?`;
 
-/** Opening greeting, in both languages: the app's language first. [{ lang, text }, …] */
-export const greetingBoth = (lang, owner) =>
-  (lang === 'en' ? ['en', 'hi'] : ['hi', 'en']).map((l) => ({ lang: l, text: greeting(l, owner) }));
+// One greeting only, in the app's language (Hindi unless EN is chosen).
+export const greetingBoth = (lang, owner) => [{ lang: lang === 'en' ? 'en' : 'hi', text: greeting(lang === 'en' ? 'en' : 'hi', owner) }];
 
 function answerFor(c, state, lang, data) {
   const hi = lang === 'hi';

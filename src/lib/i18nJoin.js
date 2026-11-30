@@ -77,7 +77,7 @@ const HI = {
   joinCodeBad: 'कोड 4 से 8 अंकों का होना चाहिए।',
 
   // ---- purchases on a worker phone (Store / Supervisor) ----
-  buyTitle: 'ख़रीद भी उसी माइक पर',
+  buyTitle: 'ख़रीद',
   buyHint: 'जैसे: “40 किलो रेशम आया, शाह यार्न से, 600 रुपये किलो” · “शाह यार्न को 100 किलो रेशम का ऑर्डर दो” · “शाह यार्न का माल आ गया”',
   buyTap: 'माइक दबाकर ख़रीद बोलिए',
   buyOneMic: 'नीचे वाला बड़ा माइक दबाइए और ख़रीद बोलिए — ऐप ख़ुद समझ लेगा कि यह ख़रीद है।',
@@ -168,7 +168,7 @@ const EN = {
   joinCodeSaved: 'Code changed. New phones will need the new code.',
   joinCodeBad: 'The code must be 4 to 8 digits.',
 
-  buyTitle: 'Purchases: same mic',
+  buyTitle: 'Purchase',
   buyHint: 'Like: “40 kg silk came from Shah Yarn, 600 rupees a kilo” · “order 100 kg silk from Shah Yarn” · “Shah Yarn goods arrived”',
   buyTap: 'Tap the mic and say the purchase',
   buyOneMic: 'Tap the big mic below and say the purchase — the app works out that it is a purchase.',

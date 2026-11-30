@@ -10,7 +10,7 @@ import { workerCloud } from '../../lib/cloudVoice.js';
 import { LOCALES, ensureMicPermission, listen, speak, stopAll } from '../../lib/voice.js';
 import { itemLabel, purchaseAnswer, purchaseRow, purchaseSpeech, purchaseTurn, purchasesToCheck } from '../../lib/voicePurchase.js';
 import { canConfirmPurchases } from '../../lib/workerJoin.js';
-import { IconCheck, IconMic } from '../icons.jsx';
+import { IconCheck } from '../icons.jsx';
 import { ui } from '../ui/tokens.js';
 
 const toSay = (text) => String(text ?? '').replace(/₹\s?([\d,]+)/g, '$1 रुपये');
@@ -116,21 +116,20 @@ export default function WorkerPurchase({ worker }) {
     if (run.current === id) setPhase('idle');
   };
 
+  // No card of its own: it appears only while a purchase said into the main mic is being handled,
+  // and (for a supervisor) when Store purchases are waiting to be checked.
+  const toCheck = canConfirmPurchases(worker) && purchasesToCheck(state).length > 0;
+  if (!open && !toCheck) return null;
   return (
     <section className={`${ui.card} overflow-hidden`}>
-      <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center gap-3 bg-gradient-to-r from-kesar-50 to-white px-4 py-3 text-left">
-        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-kesar-500 text-white">
-          <IconMic className="size-5" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-lg font-bold text-slate-900">{J.buyTitle}</span>
-          <span className="block truncate text-sm text-slate-600">{J.role[worker.role] ?? ''}</span>
-        </span>
-        <span className="text-slate-400">{open ? '▾' : '▸'}</span>
-      </button>
       {open && (
-        <div className="space-y-3 border-t border-slate-200 p-4">
-          <p className="text-sm text-slate-600">{J.buyHint}</p>
+        <div className="space-y-3 p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-base font-bold text-slate-900">{J.buyTitle}</span>
+            <button type="button" onClick={() => (halt(), setOpen(false), setLines([]), (flow.current = null))} aria-label={J.stop} className="rounded-md px-2 text-xl text-slate-400 hover:text-slate-700">
+              ×
+            </button>
+          </div>
           {lines.length > 0 && (
             <ol className="space-y-2" aria-live="polite">
               {lines.map((l, i) => (
@@ -147,8 +146,6 @@ export default function WorkerPurchase({ worker }) {
             </ol>
           )}
           {interim && <p className="rounded-xl border-2 border-dashed border-red-300 bg-red-50 px-3 py-2 text-base text-red-900">{interim}</p>}
-          {/* One mic for everything: purchases are said into the big production mic (reportSession hands them here). */}
-          <p className="rounded-lg bg-kesar-50 px-3 py-2 text-sm font-semibold text-kesar-900">{J.buyOneMic}</p>
           {phase !== 'idle' && (
             <button type="button" onClick={halt} className={`${ui.btnSecondary} h-12 w-full`}>
               {J.stop}
@@ -160,7 +157,11 @@ export default function WorkerPurchase({ worker }) {
               {J.send}
             </button>
           </form>
-          {canConfirmPurchases(worker) && <ToCheckList worker={worker} />}
+        </div>
+      )}
+      {toCheck && (
+        <div className={open ? 'border-t border-slate-200 p-4' : 'p-4'}>
+          <ToCheckList worker={worker} />
         </div>
       )}
     </section>

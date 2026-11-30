@@ -61,6 +61,36 @@ const COPY = {
   },
 };
 /** Optional AI fallback on the server (only when GROQ_API_KEY is set there). null = no answer. */
+/**
+ * AI understanding of an order sentence (server/understand.js): { intent, order } or null.
+ * Only fills the draft; the read-back and "हाँ" still decide. Null = use the rules alone.
+ */
+async function understandServer(text, flow) {
+  try {
+    const res = await fetch('/api/assistant/understand', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'X-Owner-Pin': ownerPin.get() ?? DEFAULT_PIN },
+      body: JSON.stringify({ text, draft: flow?.draft ?? null, asking: flow?.asking ?? null }),
+      signal: AbortSignal.timeout?.(6000),
+    });
+    const body = await res.json();
+    return body?.ok ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The AI's fields win where it found something; the rules fill the rest. */
+const withAi = (draft, ai, { onlyMissing = false } = {}) => {
+  const next = { ...draft };
+  for (const k of ['customer', 'productId', 'qty', 'due']) {
+    const v = ai?.order?.[k];
+    if (v != null && v !== '' && (!onlyMissing || next[k] == null || next[k] === '')) next[k] = v;
+  }
+  return next;
+};
+
 async function askServerAi(question, lang) {
   try {
     const res = await fetch('/api/assistant/ask', {
@@ -108,13 +138,13 @@ export default function OwnerAssistant() {
   const orderFlow = useRef(null);
 
   /** The order conversation. Returns { text, lang } to say, or null when this isn't about a new order. */
-  function orderStep(question) {
+  function orderStep(question, ai = null) {
     const st = getLatest();
     const products = st.products ?? [];
     let cur = orderFlow.current;
     if (!cur) {
-      if (!isNewOrder(question)) return null;
-      cur = { draft: parseOrderFields(question, { products }), tries: 0, lang: detectLang(question, lang) };
+      if (!isNewOrder(question) && ai?.intent !== 'new_order') return null;
+      cur = { draft: withAi(parseOrderFields(question, { products }), ai), tries: 0, lang: detectLang(question, lang) };
     } else if (cur.confirming) {
       const yn = parseYesNo(question);
       if (yn === 'yes') {
@@ -134,7 +164,7 @@ export default function OwnerAssistant() {
         orderFlow.current = null;
         return { text: orderSpeech(cur.lang, 'cancelled'), lang: cur.lang };
       }
-      cur = { ...cur, draft: mergeOrder(cur.draft, question, { products, asking: cur.asking }) };
+      cur = { ...cur, draft: withAi(mergeOrder(cur.draft, question, { products, asking: cur.asking }), ai, { onlyMissing: true }) };
     }
     if (missingOf(cur.draft).length) {
       if (++cur.tries > 3) {
@@ -230,8 +260,16 @@ export default function OwnerAssistant() {
   async function respond(question, alive) {
     add({ from: 'me', text: question });
     setPhase('thinking');
+    // With Groq on, let the AI read an order said in everyday words ("Sharma ji ko 500 saree chahiye").
+    let ai = null;
+    if (aiOn && !purchaseFlow.current && !taskFlow.current && !orderFlow.current?.confirming) {
+      ai = await understandServer(question, orderFlow.current);
+      if (!alive()) return true;
+    }
     const step =
-      taskStep(question) ?? approvalStep(question) ?? purchaseStep(question) ?? (purchaseFlow.current || taskFlow.current ? null : orderStep(question));
+      ai?.intent === 'new_order' && !orderFlow.current
+        ? orderStep(question, ai)
+        : (taskStep(question) ?? approvalStep(question) ?? purchaseStep(question) ?? (purchaseFlow.current || taskFlow.current ? null : orderStep(question, ai)));
     if (step) {
       add({ from: 'bot', text: step.text });
       if (!alive()) return true;

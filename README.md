@@ -136,7 +136,7 @@ It is a simple lock for a shop floor, not bank-grade security.
 | `TZ` | `Asia/Kolkata` (Docker) | time zone for "today" in reports and the owner briefing |
 | `LAN_IP` | auto | Wi-Fi IP(s) to print and put in the https certificate (comma-separated). Needed only under Docker. |
 | `GROQ_API_KEY` | empty (off) | Optional. Lets the owner voice assistant use AI for questions its rules don't understand. See below. |
-| `GROQ_MODEL` | `llama-3.3-70b-versatile` | Optional. Which Groq model to use. |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` | Optional. Which Groq model to use. |
 | `TRUST_PROXY` | off (on automatically on Railway) | `1` when running behind a hosting proxy, so PIN / join-code lockouts are per user. Keep off on a laptop. |
 
 ## Deploy on Railway (live server)

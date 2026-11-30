@@ -308,7 +308,11 @@ if (synthesisSupported) {
 }
 function pickVoice(lang) {
   const base = lang.split('-')[0];
-  return voices.find((v) => v.lang === lang) || voices.find((v) => v.lang.replace('_', '-').startsWith(base)) || null;
+  const same = voices.filter((v) => v.lang.replace('_', '-') === lang);
+  const pool = same.length ? same : voices.filter((v) => v.lang.replace('_', '-').startsWith(base));
+  // The most natural-sounding voice the phone has: enhanced / premium / neural / Google ones first.
+  const score = (v) => (/premium|enhanced|neural|natural/i.test(v.name) ? 3 : 0) + (/google|lekha|kiara|swara|madhur/i.test(v.name) ? 2 : 0) + (v.localService ? 1 : 0);
+  return pool.sort((a, b) => score(b) - score(a))[0] || null;
 }
 
 /** Speak text aloud. Resolves when finished (or immediately if unsupported). */

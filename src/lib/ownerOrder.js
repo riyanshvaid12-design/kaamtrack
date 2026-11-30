@@ -183,14 +183,14 @@ export function orderSpeech(lang, step, { draft, products = [], number } = {}) {
       };
       const list = miss.map((k) => q[k]);
       const en = list.join(', ');
-      return hi ? `नया ऑर्डर। ${list.join(', ')}?` : `New order. ${en[0].toUpperCase()}${en.slice(1)}?`;
+      return hi ? `ज़रूर, ऑर्डर लिख रहा हूँ। बस ये बता दीजिए — ${list.join(', ')}?` : `Sure, taking the order. Just tell me ${en}?`;
     }
     case 'confirm':
       return hi
-        ? `नया ऑर्डर: ${draft.customer}, ${pname}, ${draft.qty} पीस${draft.due ? `, ${fmtDate(draft.due, lang)} तक` : ''}। सही है?`
-        : `New order: ${draft.customer}, ${pname}, ${draft.qty} pieces${draft.due ? `, due ${fmtDate(draft.due, lang)}` : ''}. Is that right?`;
+        ? `ठीक है — ${draft.customer} के लिए ${pname}, ${draft.qty} पीस${draft.due ? `, ${fmtDate(draft.due, lang)} तक` : ''}। लिख दूँ?`
+        : `Got it. New order: ${draft.customer}, ${pname}, ${draft.qty} pieces${draft.due ? `, due ${fmtDate(draft.due, lang)}` : ''}. Shall I add it?`;
     case 'saved':
-      return hi ? `बढ़िया, ऑर्डर नंबर ${number} दर्ज कर दिया।` : `Done. Order number ${number} is saved.`;
+      return hi ? `हो गया! ऑर्डर नंबर ${number} दर्ज कर दिया।` : `Done! Order number ${number} is saved.`;
     case 'cancelled':
       return hi ? 'ठीक है, ऑर्डर नहीं जोड़ा।' : "Okay, I didn't add the order.";
     case 'yesno':

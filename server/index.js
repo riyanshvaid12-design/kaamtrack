@@ -39,6 +39,7 @@ import { applySetupPatch, checkPatch } from '../src/lib/setupPatch.js';
 import { mountAi } from './ai.js';
 import { mountStt } from './stt.js';
 import { createTelegram } from './telegram.js';
+import { mountUnderstand } from './understand.js';
 import { itemLabel } from '../src/lib/voicePurchase.js';
 import { createWorkerAccess } from './workerAccess.js';
 import { canConfirmPurchases, canPurchase, checkSignup, isPending, isRejected, signupWorker } from '../src/lib/workerJoin.js';
@@ -370,6 +371,7 @@ app.post('/api/worker/task', (req, res) => {
 
 // ---------- owner voice assistant: optional AI fallback (only with GROQ_API_KEY) ----------
 mountAi(app, () => state, requireOwner);
+mountUnderstand(app, () => state, requireOwner);
 const telegram = createTelegram({ dataDir: DATA_DIR, getState: () => state });
 telegram.mount(app, requireOwner);
 
