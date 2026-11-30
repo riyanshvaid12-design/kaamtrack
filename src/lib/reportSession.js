@@ -138,9 +138,10 @@ export function useReportSession() {
   };
 
   /**
-   * AI brain for loose speech ("aaj saree ki bunai pachas hui, do kharab"): when the rules can't read a
-   * fresh entry, Groq (server/understand.js) picks design, stage and counts, and we rebuild a plain
-   * sentence from the REAL names for the same parser, read-back and "हाँ". Null = use the words as said.
+   * AI brain first: every fresh entry goes to Groq (server/understand.js), which picks design, stage and
+   * counts from fast, loose speech ("aaj saree ki bunai pachas hui, do kharab"). The rules fill anything
+   * the AI left out, and we rebuild a plain sentence from the REAL names for the same parser, read-back
+   * and "हाँ" — the AI never saves. No AI (offline, no key, slow) → null = the words as said, rules only.
    */
   const aiEntryText = async (text) => {
     if (ref.current.asking != null || typeof fetch !== 'function') return null;
@@ -148,31 +149,42 @@ export function useReportSession() {
     if (!auth) return null;
     const c = ctx();
     const rules = parseReport(text, { workers: c.workers, products: c.products, identityKnown: ref.current.identity != null });
-    const complete = rules.productId && rules.stageId && ((rules.intent === 'work' && rules.good != null) || (rules.intent === 'receive' && rules.received != null));
-    if (complete || rules.intent === 'reversal') return null;
+    // Corrections and sales have their own clear words and flows: leave them to the rules.
+    if (rules.intent === 'reversal') return null;
     if (parseSale(text, { products: c.products, orders: c.orders ?? [], parties: (c.sales ?? []).map((r) => r.party) })?.intent === 'sale') return null;
+    let r;
     try {
       const res = await fetch('/api/voice/understand', {
         method: 'POST',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json', ...auth.headers },
         body: JSON.stringify({ text }),
-        signal: AbortSignal.timeout?.(6000),
+        signal: AbortSignal.timeout?.(4000),
       });
-      const r = await res.json();
-      if (!r?.ok) return null;
-      const e = r.entry ?? {};
-      const product = c.products.find((p) => p.id === e.productId);
-      const stage = product?.stages?.find((s) => s.id === e.stageId);
-      if (!product || !stage) return null;
-      const design = product.code ? `डिज़ाइन ${product.code}` : localName(product, 'hi');
-      if (r.intent === 'work' && e.good > 0)
-        return `${design} ${stage.name?.hi ?? ''} ${e.good} पीस हो गए${e.rejected > 0 ? `, ${e.rejected} रिजेक्ट ${e.reason ?? ''}` : ''}`.trim();
-      if (r.intent === 'receive' && e.received > 0) return `${design} ${stage.name?.hi ?? ''} के ${e.received} पीस मिले`;
-      return null;
+      r = await res.json();
     } catch {
       return null;
     }
+    if (!r?.ok || !['work', 'receive'].includes(r.intent)) return null;
+    const e = r.entry ?? {};
+    const pos = (v) => (Number(v) > 0 ? Number(v) : null);
+    const productId = e.productId ?? rules.productId;
+    const product = c.products.find((p) => p.id === productId);
+    const stage = product?.stages?.find((x) => x.id === (e.stageId ?? (rules.productId === productId ? rules.stageId : null)));
+    if (!product) return null;
+    const design = product.code ? `डिज़ाइन ${product.code}` : localName(product, 'hi');
+    const size = hasSizes(product) ? parseSize(text, product) : null;
+    const sizeId = size ? resolveSize(product, size.canon) : null;
+    const sizeWords = sizeId ? ` ${sizeLabel(product, sizeId)} साइज़` : ''; // keep the size the worker said
+    const stageWords = stage ? ` ${stage.name?.hi ?? ''}` : '';
+    if (r.intent === 'receive') {
+      const n = pos(e.received) ?? pos(rules.received);
+      return `${design}${stageWords}${sizeWords}${n ? ` के ${n} पीस` : ''} मिले`.replace(/s+/g, ' ').trim();
+    }
+    const good = pos(e.good) ?? pos(rules.good);
+    const bad = pos(e.rejected) ?? pos(rules.rejected);
+    const reason = e.reason ?? rules.reason ?? '';
+    return `${design}${stageWords}${sizeWords}${good ? ` ${good} पीस हो गए` : ''}${bad ? `, ${bad} रिजेक्ट ${reason}` : ''}`.replace(/s+/g, ' ').trim();
   };
 
   const resetEntry = () => {

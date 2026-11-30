@@ -110,6 +110,7 @@ function systemPrompt(lang) {
       : 'Reply in simple Hindi written in Devanagari script (Hinglish words like "order", "stock" are fine).';
   return [
     'You are the voice assistant of KaamTrack, a production tracker for a small Indian textile (saree/kurta) factory.',
+    'Talk like a warm, respectful helper on the factory floor (polite "जी"), short and natural, never robotic.',
     'The factory owner asks you questions by voice. Your answer is read aloud by text-to-speech.',
     'Answer ONLY from the factory data JSON given in the user message. Never invent numbers.',
     'If the data does not contain the answer, say so in one short sentence and suggest one question you can answer (briefing, orders, stock, sales, wages).',
@@ -130,10 +131,13 @@ function allowed(ip) {
 }
 
 /** Ask Groq. Resolves { ok:true, text } or { ok:false, code: 'no-key'|'bad-question'|'busy'|'timeout'|'error' }. */
-export async function askAi(question, state, lang = 'hi', ip = '') {
+export async function askAi(question, state, lang = 'hi', ip = '', facts = null) {
   if (!aiEnabled()) return { ok: false, code: 'no-key' };
   const q = String(question ?? '').trim().slice(0, 300);
   if (!q) return { ok: false, code: 'bad-question' };
+  // facts: the app's own exact answer (rules), which the AI only says in a natural way → the fast model.
+  const f = typeof facts === 'string' ? facts.trim().slice(0, 1200) : '';
+  const model = f ? (process.env.GROQ_FAST_MODEL || 'qwen/qwen3.8-27b').trim() : MODEL();
   if (!allowed(ip)) return { ok: false, code: 'busy' };
 
   const controller = new AbortController();
@@ -144,13 +148,18 @@ export async function askAi(question, state, lang = 'hi', ip = '') {
       signal: controller.signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${KEY()}` },
       body: JSON.stringify({
-        model: MODEL(),
+        model,
         temperature: 0.2,
         max_tokens: 800,
-        ...(/gpt-oss/.test(MODEL()) ? { reasoning_effort: 'low', include_reasoning: false } : {}),
+        ...(/gpt-oss/.test(model) ? { reasoning_effort: 'low', include_reasoning: false } : {}),
         messages: [
           { role: 'system', content: systemPrompt(lang) },
-          { role: 'user', content: `FACTORY DATA (JSON):\n${factorySummary(state, lang)}\n\nOWNER'S QUESTION:\n${q}` },
+          {
+            role: 'user',
+            content: f
+              ? `EXACT ANSWER WORKED OUT BY THE APP (say ALL of it naturally and warmly, in 1-3 short sentences; keep every number, name and date exactly — leave none out; add nothing new):\n${f}\n\nOWNER'S QUESTION:\n${q}`
+              : `FACTORY DATA (JSON):\n${factorySummary(state, lang)}\n\nOWNER'S QUESTION:\n${q}`,
+          },
         ],
       }),
     });
@@ -160,6 +169,7 @@ export async function askAi(question, state, lang = 'hi', ip = '') {
     }
     const body = await res.json();
     const text = String(body?.choices?.[0]?.message?.content ?? '')
+      .replace(/<think>[\s\S]*?<\/think>/g, '') // some models show their reasoning
       .replace(/[*_#`>]/g, '')
       .replace(/\s+/g, ' ')
       .trim()
@@ -177,7 +187,7 @@ export function mountAi(app, getState, requireOwner) {
   app.get('/api/assistant/status', (req, res) => res.json({ ok: true, ai: aiEnabled(), model: aiEnabled() ? MODEL() : null }));
   app.post('/api/assistant/ask', requireOwner, async (req, res) => {
     const lang = req.body?.lang === 'en' ? 'en' : 'hi';
-    const r = await askAi(req.body?.question, getState(), lang, req.ip);
+    const r = await askAi(req.body?.question, getState(), lang, req.ip, req.body?.facts);
     res.status(r.ok ? 200 : r.code === 'busy' ? 429 : 200).json(r);
   });
   if (aiEnabled()) console.log(`[ai] Groq on for the owner assistant (model ${MODEL()})`);

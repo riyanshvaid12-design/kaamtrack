@@ -91,13 +91,13 @@ const withAi = (draft, ai, { onlyMissing = false } = {}) => {
   return next;
 };
 
-async function askServerAi(question, lang) {
+async function askServerAi(question, lang, facts = null) {
   try {
     const res = await fetch('/api/assistant/ask', {
       method: 'POST',
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json', 'X-Owner-Pin': ownerPin.get() ?? DEFAULT_PIN },
-      body: JSON.stringify({ question, lang }),
+      body: JSON.stringify({ question, lang, facts }),
       signal: AbortSignal.timeout?.(8000),
     });
     const body = await res.json();
@@ -290,9 +290,11 @@ export default function OwnerAssistant() {
     }
     const r = answerOwner(question, getLatest(), { lang, biz });
     let { text, speech } = r;
-    // The rules didn't understand: ask the AI (server-side) if it is on; otherwise keep the suggestions reply.
-    if (r.intent === 'unknown' && aiOn) {
-      const ai = await askServerAi(question, r.lang);
+    // AI brain first (when Groq is on): it answers in a natural, human way. When the rules already
+    // worked the answer out, those exact numbers go along as facts the AI must keep. Any AI failure →
+    // the rules' answer as before. Greetings and goodbye stay instant.
+    if (aiOn && !['bye', 'hello', 'empty'].includes(r.intent)) {
+      const ai = await askServerAi(question, r.lang, r.intent === 'unknown' ? null : r.text);
       if (!alive()) return true;
       if (ai) [text, speech] = [ai, toSpeech(ai, r.lang)];
     }
