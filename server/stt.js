@@ -13,17 +13,16 @@
 //        headers: Content-Type (audio/webm, audio/mp4, …), and EITHER X-Owner-Pin (the owner)
 //        OR X-Worker-Id + X-Worker-Token (an approved worker's phone). ?lang=hi|en
 import express from 'express';
-import { aiEnabled } from './ai.js';
+import './ai.js'; // loads .env
+import { hasProvider, speechToText } from './llm.js';
 
-const KEY = () => (process.env.GROQ_API_KEY || '').trim();
 const MODEL = () => (process.env.GROQ_STT_MODEL || 'whisper-large-v3-turbo').trim();
 const TIMEOUT_MS = () => Number(process.env.GROQ_STT_TIMEOUT_MS) || 6000;
-const URL = () => process.env.GROQ_STT_URL || 'https://api.groq.com/openai/v1/audio/transcriptions';
 export const MAX_AUDIO_BYTES = 3 * 1024 * 1024; // ~30 s of phone audio is well under 1 MB
 const PER_USER_PER_MIN = 30;
 const PER_IP_PER_MIN = 60;
 
-export const sttEnabled = () => aiEnabled() && process.env.GROQ_STT !== '0';
+export const sttEnabled = () => hasProvider('stt') && process.env.GROQ_STT !== '0';
 
 // ---------- the vocabulary hint (Whisper "prompt") ----------
 const nameOf = (x) => [x?.name?.hi, x?.name?.en].filter(Boolean);
@@ -79,33 +78,23 @@ const extOf = (mime) => {
 export async function transcribe(audio, mime, { lang = 'hi', prompt = '' } = {}) {
   if (!sttEnabled()) return { ok: false, code: 'no-key' };
   if (!audio?.length) return { ok: false, code: 'empty' };
-  const form = new FormData();
   const type = String(mime || 'audio/webm').split(';')[0];
-  form.append('file', new Blob([audio], { type }), `clip.${extOf(type)}`);
-  form.append('model', MODEL());
-  form.append('response_format', 'json');
-  form.append('temperature', '0');
   // Hindi: say so (Devanagari output, which the parser knows best). English: let Whisper detect,
   // because en-IN speakers mix in Hindi words. GROQ_STT_LANGUAGE=auto turns the hint off.
   const hint = process.env.GROQ_STT_LANGUAGE ?? (lang === 'en' ? 'auto' : 'hi');
-  if (hint && hint !== 'auto') form.append('language', hint);
-  if (prompt) form.append('prompt', prompt);
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS());
-  try {
-    const res = await fetch(URL(), { method: 'POST', body: form, signal: controller.signal, headers: { Authorization: `Bearer ${KEY()}` } });
-    if (!res.ok) {
-      console.warn(`[voice] Groq Whisper answered ${res.status}`);
-      return { ok: false, code: 'error' };
-    }
-    const body = await res.json();
-    return { ok: true, text: cleanTranscript(body?.text, prompt) };
-  } catch (e) {
-    return { ok: false, code: e?.name === 'AbortError' ? 'timeout' : 'error' };
-  } finally {
-    clearTimeout(timer);
-  }
+  const makeForm = (model) => {
+    const form = new FormData();
+    form.append('file', new Blob([audio], { type }), `clip.${extOf(type)}`);
+    form.append('model', model);
+    form.append('response_format', 'json');
+    form.append('temperature', '0');
+    if (hint && hint !== 'auto') form.append('language', hint);
+    if (prompt) form.append('prompt', prompt);
+    return form;
+  };
+  const r = await speechToText(makeForm, MODEL(), { timeoutMs: TIMEOUT_MS() });
+  if (!r.ok) return { ok: false, code: r.code === 'timeout' ? 'timeout' : 'error' };
+  return { ok: true, text: cleanTranscript(r.text, prompt) };
 }
 
 // ---------- who may call it, and how often ----------

@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { briefing, orderStatuses, rawMaterials, readyStock, wageSheet, wipByStage } from '../src/lib/business.js';
+import { chat, hasProvider, providerSummary } from './llm.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -25,12 +26,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
   }
 })();
 
-const KEY = () => (process.env.GROQ_API_KEY || '').trim();
 const MODEL = () => (process.env.GROQ_MODEL || 'openai/gpt-oss-120b').trim();
 const TIMEOUT_MS = Number(process.env.GROQ_TIMEOUT_MS) || 6000;
-const URL = process.env.GROQ_API_URL || 'https://api.groq.com/openai/v1/chat/completions';
-
-export const aiEnabled = () => Boolean(KEY());
+// Any key at all (Groq, a backup Groq key, OpenAI, Gemini, …) turns the AI on; see ./llm.js.
+export const aiEnabled = () => hasProvider('chat');
 
 // ---------- a compact picture of the factory (no ids, no ledger dump) ----------
 const nm = (thing, lang) => (typeof thing === 'string' ? thing : thing?.name?.[lang] || thing?.name?.en || thing?.name?.hi || '');
@@ -140,46 +139,40 @@ export async function askAi(question, state, lang = 'hi', ip = '', facts = null)
   const model = f ? (process.env.GROQ_FAST_MODEL || 'qwen/qwen3.8-27b').trim() : MODEL();
   if (!allowed(ip)) return { ok: false, code: 'busy' };
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  try {
-    const res = await fetch(URL, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${KEY()}` },
-      body: JSON.stringify({
-        model,
-        temperature: 0.2,
-        max_tokens: 800,
-        ...(/gpt-oss/.test(model) ? { reasoning_effort: 'low', include_reasoning: false } : {}),
-        messages: [
-          { role: 'system', content: systemPrompt(lang) },
-          {
-            role: 'user',
-            content: f
-              ? `EXACT ANSWER WORKED OUT BY THE APP (say ALL of it naturally and warmly, in 1-3 short sentences; keep every number, name and date exactly — leave none out; add nothing new):\n${f}\n\nOWNER'S QUESTION:\n${q}`
-              : `FACTORY DATA (JSON):\n${factorySummary(state, lang)}\n\nOWNER'S QUESTION:\n${q}`,
-          },
-        ],
-      }),
-    });
-    if (!res.ok) {
-      console.warn(`[ai] Groq answered ${res.status}`);
-      return { ok: false, code: 'error' };
-    }
-    const body = await res.json();
-    const text = String(body?.choices?.[0]?.message?.content ?? '')
-      .replace(/<think>[\s\S]*?<\/think>/g, '') // some models show their reasoning
-      .replace(/[*_#`>]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 600);
-    return text ? { ok: true, text } : { ok: false, code: 'error' };
-  } catch (e) {
-    return { ok: false, code: e?.name === 'AbortError' ? 'timeout' : 'error' };
-  } finally {
-    clearTimeout(timer);
-  }
+  const r = await chat(
+    {
+      model,
+      temperature: 0.2,
+      max_tokens: 800,
+      ...(/gpt-oss/.test(model) ? { reasoning_effort: 'low', include_reasoning: false } : {}),
+      messages: [
+        { role: 'system', content: systemPrompt(lang) },
+        {
+          role: 'user',
+          content: f
+            ? `EXACT ANSWER WORKED OUT BY THE APP (say ALL of it naturally and warmly, in 1-3 short sentences; keep every number, name and date exactly — leave none out; add nothing new):
+${f}
+
+OWNER'S QUESTION:
+${q}`
+            : `FACTORY DATA (JSON):
+${factorySummary(state, lang)}
+
+OWNER'S QUESTION:
+${q}`,
+        },
+      ],
+    },
+    { timeoutMs: TIMEOUT_MS, label: 'ask' },
+  );
+  if (!r.ok) return { ok: false, code: r.code === 'timeout' ? 'timeout' : 'error' };
+  const text = r.content
+    .replace(/<think>[\s\S]*?<\/think>/g, '') // some models show their reasoning
+    .replace(/[*_#`>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 600);
+  return text ? { ok: true, text } : { ok: false, code: 'error' };
 }
 
 /** Mount the two routes. requireOwner guards the question endpoint with the owner PIN. */
@@ -190,5 +183,5 @@ export function mountAi(app, getState, requireOwner) {
     const r = await askAi(req.body?.question, getState(), lang, req.ip, req.body?.facts);
     res.status(r.ok ? 200 : r.code === 'busy' ? 429 : 200).json(r);
   });
-  if (aiEnabled()) console.log(`[ai] Groq on for the owner assistant (model ${MODEL()})`);
+  if (aiEnabled()) console.log(`[ai] AI on (model ${MODEL()}); ${providerSummary()}`);
 }

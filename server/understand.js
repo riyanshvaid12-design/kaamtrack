@@ -10,11 +10,10 @@
 //     { text, lang, draft?: { customer, productId, qty, due }, asking? }
 //   → { ok:true, intent: 'new_order'|'yes'|'no'|'other', order: { customer, productId, qty, due } }
 import { aiEnabled } from './ai.js';
+import { chat } from './llm.js';
 
-const KEY = () => (process.env.GROQ_API_KEY || '').trim();
 // The fast model: ~0.5 s, as accurate as the big one on these short sentences (tested 2026-11-30).
 const MODEL = () => (process.env.GROQ_UNDERSTAND_MODEL || 'openai/gpt-oss-20b').trim();
-const URL = () => process.env.GROQ_API_URL || 'https://api.groq.com/openai/v1/chat/completions';
 const TIMEOUT_MS = () => Number(process.env.GROQ_UNDERSTAND_TIMEOUT_MS) || 5000;
 // Work entries need speed most: the small model is ~0.5 s and as accurate on these short sentences.
 const ENTRY_MODEL = () => (process.env.GROQ_ENTRY_MODEL || 'openai/gpt-oss-20b').trim();
@@ -103,32 +102,25 @@ export async function understandOrder(text, state, { draft = null, asking = null
   const t = String(text ?? '').trim().slice(0, 400);
   if (!t) return { ok: false, code: 'empty' };
   const user = JSON.stringify({ TODAY: isoDay(now), ...catalog(state), DRAFT: draft, ASKING: asking, SENTENCE: t });
+  const r = await chat(
+    {
+      model: MODEL(),
+      temperature: 0,
+      max_tokens: 700,
+      ...(/gpt-oss/.test(MODEL()) ? { reasoning_effort: 'low', include_reasoning: false } : {}),
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt() },
+        { role: 'user', content: user },
+      ],
+    },
+    { timeoutMs: TIMEOUT_MS(), label: 'understand' },
+  );
+  if (!r.ok) return { ok: false, code: r.code === 'timeout' ? 'timeout' : 'error' };
   try {
-    const res = await fetch(URL(), {
-      method: 'POST',
-      signal: AbortSignal.timeout(TIMEOUT_MS()),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${KEY()}` },
-      body: JSON.stringify({
-        model: MODEL(),
-        temperature: 0,
-        max_tokens: 700,
-        ...(/gpt-oss/.test(MODEL()) ? { reasoning_effort: 'low', include_reasoning: false } : {}),
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: systemPrompt() },
-          { role: 'user', content: user },
-        ],
-      }),
-    });
-    if (!res.ok) {
-      console.warn(`[ai] understand: Groq answered ${res.status}`);
-      return { ok: false, code: 'error' };
-    }
-    const body = await res.json();
-    const raw = JSON.parse(body?.choices?.[0]?.message?.content ?? '{}');
-    return { ok: true, ...cleanOrder(raw, state, t, now) };
-  } catch (e) {
-    return { ok: false, code: e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'error' };
+    return { ok: true, ...cleanOrder(JSON.parse(r.content || '{}'), state, t, now) };
+  } catch {
+    return { ok: false, code: 'error' };
   }
 }
 
@@ -183,31 +175,25 @@ export async function understandEntry(text, state) {
   if (!aiEnabled()) return { ok: false, code: 'no-key' };
   const t = String(text ?? '').trim().slice(0, 400);
   if (!t) return { ok: false, code: 'empty' };
+  const r = await chat(
+    {
+      model: ENTRY_MODEL(),
+      temperature: 0,
+      max_tokens: 700,
+      ...(/gpt-oss/.test(ENTRY_MODEL()) ? { reasoning_effort: 'low', include_reasoning: false } : {}),
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: entrySystemPrompt() },
+        { role: 'user', content: JSON.stringify({ DESIGNS: entryCatalog(state), SENTENCE: t }) },
+      ],
+    },
+    { timeoutMs: ENTRY_TIMEOUT_MS(), label: 'understand-entry' },
+  );
+  if (!r.ok) return { ok: false, code: r.code === 'timeout' ? 'timeout' : 'error' };
   try {
-    const res = await fetch(URL(), {
-      method: 'POST',
-      signal: AbortSignal.timeout(ENTRY_TIMEOUT_MS()),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${KEY()}` },
-      body: JSON.stringify({
-        model: ENTRY_MODEL(),
-        temperature: 0,
-        max_tokens: 700,
-        ...(/gpt-oss/.test(ENTRY_MODEL()) ? { reasoning_effort: 'low', include_reasoning: false } : {}),
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: entrySystemPrompt() },
-          { role: 'user', content: JSON.stringify({ DESIGNS: entryCatalog(state), SENTENCE: t }) },
-        ],
-      }),
-    });
-    if (!res.ok) {
-      console.warn(`[ai] understand-entry: Groq answered ${res.status}`);
-      return { ok: false, code: 'error' };
-    }
-    const body = await res.json();
-    return { ok: true, ...cleanEntry(JSON.parse(body?.choices?.[0]?.message?.content ?? '{}'), state) };
-  } catch (e) {
-    return { ok: false, code: e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'error' };
+    return { ok: true, ...cleanEntry(JSON.parse(r.content || '{}'), state) };
+  } catch {
+    return { ok: false, code: 'error' };
   }
 }
 
