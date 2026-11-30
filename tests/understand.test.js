@@ -44,3 +44,13 @@ test('no key → not used; with a mocked Groq → fields come back; a broken ans
     srv.close();
   }
 });
+
+test('worker entry: model fields map onto the real design and stage; unknown ones are dropped', () => {
+  const r = U.cleanEntry({ intent: 'work', design_code: '7', stage: 'बुनाई', good: 50, rejected: 2, reason: 'dhaga toot gaya' }, state);
+  assert.deepEqual(r, { intent: 'work', entry: { productId: 'p-saree', stageId: 's-weave', good: 50, rejected: 2, reason: 'dhaga toot gaya', received: null } });
+  const odd = U.cleanEntry({ intent: 'delete-all', design_code: '42', stage: 'magic', good: -1 }, state);
+  assert.equal(odd.intent, 'other');
+  assert.equal(odd.entry.productId, null);
+  assert.equal(odd.entry.stageId, null);
+  assert.equal(odd.entry.good, null);
+});

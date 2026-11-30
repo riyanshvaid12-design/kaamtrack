@@ -39,7 +39,7 @@ import { applySetupPatch, checkPatch } from '../src/lib/setupPatch.js';
 import { mountAi } from './ai.js';
 import { mountStt } from './stt.js';
 import { createTelegram } from './telegram.js';
-import { mountUnderstand } from './understand.js';
+import { mountEntryUnderstand, mountUnderstand } from './understand.js';
 import { itemLabel } from '../src/lib/voicePurchase.js';
 import { createWorkerAccess } from './workerAccess.js';
 import { canConfirmPurchases, canPurchase, checkSignup, isPending, isRejected, signupWorker } from '../src/lib/workerJoin.js';
@@ -377,7 +377,7 @@ telegram.mount(app, requireOwner);
 
 // ---------- AI voice: Groq Whisper speech-to-text for phone mics (only with GROQ_API_KEY) ----------
 // The owner (PIN) or an approved worker's phone (its sign-up token) may send a clip.
-mountStt(app, {
+const voiceWho = {
   getState: () => state,
   who(req) {
     const pin = req.get('x-owner-pin');
@@ -386,7 +386,9 @@ mountStt(app, {
     if (!w || isPending(w) || isRejected(w)) return null;
     return access.checkToken(w.id, req.get('x-worker-token') ?? '') ? `worker:${w.id}` : null;
   },
-});
+};
+mountStt(app, voiceWho);
+mountEntryUnderstand(app, voiceWho);
 
 // ---------- read-only stock / sales / orders views ----------
 const RANGES = new Set(['today', 'yesterday', 'week', 'month', 'all']);

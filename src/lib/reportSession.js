@@ -137,6 +137,44 @@ export function useReportSession() {
     return true;
   };
 
+  /**
+   * AI brain for loose speech ("aaj saree ki bunai pachas hui, do kharab"): when the rules can't read a
+   * fresh entry, Groq (server/understand.js) picks design, stage and counts, and we rebuild a plain
+   * sentence from the REAL names for the same parser, read-back and "हाँ". Null = use the words as said.
+   */
+  const aiEntryText = async (text) => {
+    if (ref.current.asking != null || typeof fetch !== 'function') return null;
+    const auth = cloudAuth();
+    if (!auth) return null;
+    const c = ctx();
+    const rules = parseReport(text, { workers: c.workers, products: c.products, identityKnown: ref.current.identity != null });
+    const complete = rules.productId && rules.stageId && ((rules.intent === 'work' && rules.good != null) || (rules.intent === 'receive' && rules.received != null));
+    if (complete || rules.intent === 'reversal') return null;
+    if (parseSale(text, { products: c.products, orders: c.orders ?? [], parties: (c.sales ?? []).map((r) => r.party) })?.intent === 'sale') return null;
+    try {
+      const res = await fetch('/api/voice/understand', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', ...auth.headers },
+        body: JSON.stringify({ text }),
+        signal: AbortSignal.timeout?.(6000),
+      });
+      const r = await res.json();
+      if (!r?.ok) return null;
+      const e = r.entry ?? {};
+      const product = c.products.find((p) => p.id === e.productId);
+      const stage = product?.stages?.find((s) => s.id === e.stageId);
+      if (!product || !stage) return null;
+      const design = product.code ? `डिज़ाइन ${product.code}` : localName(product, 'hi');
+      if (r.intent === 'work' && e.good > 0)
+        return `${design} ${stage.name?.hi ?? ''} ${e.good} पीस हो गए${e.rejected > 0 ? `, ${e.rejected} रिजेक्ट ${e.reason ?? ''}` : ''}`.trim();
+      if (r.intent === 'receive' && e.received > 0) return `${design} ${stage.name?.hi ?? ''} के ${e.received} पीस मिले`;
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
   const resetEntry = () => {
     setDraft(EMPTY);
     setAsking(null);
@@ -725,7 +763,9 @@ export function useReportSession() {
         return; // the Store's purchase card (WorkerPurchase) takes the sentence from here
       } else {
         addTurn('me', text);
-        result = handleText(text);
+        const plain = await aiEntryText(text); // loose speech → a sentence the rules read (or null)
+        if (!alive()) return;
+        result = handleText(plain ?? text);
       }
       misses = result.progressed ? 0 : misses + 1;
       const stuck = !result.done && misses >= MAX_MISSES;
