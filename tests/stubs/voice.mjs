@@ -9,3 +9,4 @@ export const speak = async (text) => {
 };
 export const stopAll = () => {};
 export const finishListening = () => {};
+export const setVoiceAuth = () => {};

@@ -2,7 +2,7 @@
 //   identify → speak (or keypad) → ask ONE missing thing at a time → validate →
 //   READ BACK → "हाँ" saves (append to ledger) / "नहीं" redoes → duplicate guard.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LOCALES, ensureMicPermission, finishListening, listen, recognitionSupported, speak, stopAll } from './voice.js';
+import { LOCALES, ensureMicPermission, finishListening, listen, recognitionSupported, setVoiceAuth, speak, stopAll } from './voice.js';
 import { parseReport, parseYesNo } from './parse.js';
 import {
   findDuplicate,
@@ -704,6 +704,7 @@ export function useReportSession() {
 
   /** Hands-free loop: listen → handle → speak, until saved/refused or stuck. */
   const startVoice = async () => {
+    setVoiceAuth(cloudAuth()?.headers); // so replies can use Gemini's voice
     const token = ++ref.current.token;
     ref.current.voiceMode = true;
     const alive = () => ref.current.token === token;

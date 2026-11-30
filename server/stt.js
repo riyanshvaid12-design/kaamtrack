@@ -15,6 +15,7 @@
 import express from 'express';
 import './ai.js'; // loads .env
 import { aiLogEntries, hasProvider, providers, speechToText } from './llm.js';
+import { ttsEnabled } from './tts.js';
 
 // large-v3 (not turbo): clearly better at Hindi numbers ("डेढ़ सौ" → 150, not "1.520"), ~0.1 s slower (tested 2026-11-30).
 const MODEL = () => (process.env.GROQ_STT_MODEL || 'whisper-large-v3').trim();
@@ -227,7 +228,7 @@ export function mountStt(app, { who, getState, requireOwner }) {
 
   app.get('/api/voice/status', (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, whisper: sttEnabled(), wispr: wisprEnabled() });
+    res.json({ ok: true, whisper: sttEnabled(), wispr: wisprEnabled(), tts: ttsEnabled() });
   });
 
   app.post(

@@ -8,7 +8,7 @@
 //  - we finish after ~2.5 s of silence, on the "Done" button, or at a hard time limit;
 //  - every event/error is published to a small diagnostics store shown on screen.
 import { useSyncExternalStore } from 'react';
-import { cloudReady, markCloudDown, recordClip, refreshCloudStatus, reportVoice, toWav16k, transcribeClip, wisprReady } from './cloudVoice.js';
+import { cloudReady, markCloudDown, recordClip, refreshCloudStatus, reportVoice, toWav16k, transcribeClip, ttsReady, wisprReady } from './cloudVoice.js';
 
 const hasWindow = typeof window !== 'undefined';
 const Recognition = hasWindow ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -230,6 +230,7 @@ function listenBrowser({ lang = LOCALES.hi, silenceMs = 1600, startTimeoutMs = 1
 export async function listen(opts = {}) {
   const { cloud, lang = LOCALES.hi, silenceMs = 1600, startTimeoutMs = 10000, maxMs = 30000, onInterim, onStart } = opts;
   if (!cloud) return listenBrowser(opts);
+  setVoiceAuth(cloud.headers);
   await refreshCloudStatus(); // cached; a quick check at most every few minutes
   if (!cloudReady(cloud.key)) {
     reportVoice({ kind: 'browser', reason: 'ai-voice-off-here' }, cloud.headers);
@@ -355,8 +356,100 @@ function pickVoice(lang) {
   return pool.sort((a, b) => score(b) - score(a))[0] || null;
 }
 
-/** Speak text aloud. Resolves when finished (or immediately if unsupported). */
-export function speak(text, lang = LOCALES.hi) {
+// ---------- Gemini's voice (when the server has it) ----------
+// Every reply is first asked from the server (/api/voice/speak → Gemini TTS). If that is off, slow
+// (> GEMINI_WAIT_MS) or fails, the phone's built-in voice says it instead: the app never goes silent.
+const GEMINI_WAIT_MS = 3500;
+let voiceAuth = null; // the same headers the mic uses (owner PIN / worker token)
+/** Who is speaking with the app (set by the mic screens), so the server may use Gemini's voice. */
+export function setVoiceAuth(headers) {
+  if (headers) voiceAuth = headers;
+}
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+let player = null;
+let playing = null; // { stop() }
+function audioEl() {
+  if (!hasWindow || typeof Audio === 'undefined') return null;
+  player ??= new Audio();
+  return player;
+}
+if (hasWindow && typeof Audio !== 'undefined') {
+  // Phones play sound from a page only after a tap: unlock the player on the first one.
+  const unlockPlayer = () => {
+    window.removeEventListener('touchend', unlockPlayer, true);
+    window.removeEventListener('click', unlockPlayer, true);
+    const a = audioEl();
+    if (!a) return;
+    try {
+      a.src = SILENT_WAV;
+      a.play()?.catch?.(() => {});
+    } catch {
+      /* ignore */
+    }
+  };
+  window.addEventListener('touchend', unlockPlayer, { capture: true, passive: true });
+  window.addEventListener('click', unlockPlayer, { capture: true, passive: true });
+}
+const clipCache = new Map(); // text → blob URL (greetings, "हाँ बोलिए", read-backs said again)
+
+/** Resolves true when Gemini's voice said it, false to use the built-in voice instead. */
+async function speakGemini(text, lang) {
+  const a = audioEl();
+  if (!a || !voiceAuth || !ttsReady()) return false;
+  const l = lang.startsWith('en') ? 'en' : 'hi';
+  const key = `${l}|${text}`;
+  let url = clipCache.get(key);
+  if (!url) {
+    try {
+      const res = await fetch('/api/voice/speak', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', ...voiceAuth },
+        body: JSON.stringify({ text, lang: l }),
+        signal: AbortSignal.timeout?.(GEMINI_WAIT_MS),
+      });
+      if (!res.ok || !String(res.headers.get('content-type') ?? '').includes('audio')) return false;
+      url = URL.createObjectURL(await res.blob());
+      clipCache.set(key, url);
+      if (clipCache.size > 40) {
+        const [k, old] = clipCache.entries().next().value;
+        clipCache.delete(k);
+        URL.revokeObjectURL(old);
+      }
+    } catch {
+      return false;
+    }
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      a.onended = a.onerror = null;
+      clearTimeout(guard);
+      if (playing === session) playing = null;
+      resolve(ok);
+    };
+    const session = { stop: () => (a.pause(), finish(true)) };
+    playing?.stop();
+    playing = session;
+    a.onended = () => finish(true);
+    a.onerror = () => finish(false);
+    const guard = setTimeout(() => finish(true), 4000 + text.length * 150);
+    a.src = url;
+    const p = a.play();
+    p?.catch?.(() => finish(false)); // blocked (no tap yet) → built-in voice
+  });
+}
+
+/** Speak text aloud: Gemini's voice when available, else the built-in one. Resolves when finished. */
+export async function speak(text, lang = LOCALES.hi) {
+  if (!text) return;
+  if (await speakGemini(text, lang)) return;
+  return speakBuiltIn(text, lang);
+}
+
+function speakBuiltIn(text, lang = LOCALES.hi) {
   if (!synthesisSupported || !text) return Promise.resolve();
   const synth = window.speechSynthesis;
   // Cancelling when nothing is playing makes iPhone Safari drop the next utterance silently.
@@ -408,5 +501,6 @@ export function speak(text, lang = LOCALES.hi) {
 /** Stop everything: listening and speaking. */
 export function stopAll() {
   stopListening();
+  playing?.stop();
   if (synthesisSupported && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) window.speechSynthesis.cancel();
 }

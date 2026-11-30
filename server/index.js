@@ -37,7 +37,8 @@ import { createStorage } from './storage.js';
 import { createOwnerPin } from './ownerPin.js';
 import { applySetupPatch, checkPatch } from '../src/lib/setupPatch.js';
 import { mountAi } from './ai.js';
-import { mountStt, transcribe, vocabularyPrompt } from './stt.js';
+import { logVoice, mountStt, transcribe, vocabularyPrompt } from './stt.js';
+import { mountTts } from './tts.js';
 import { answerOwnerText } from './ownerBrain.js';
 import { workbook } from './xlsx.js';
 import { exportBook } from '../src/lib/exportBook.js';
@@ -399,6 +400,7 @@ const voiceWho = {
   },
 };
 mountStt(app, voiceWho);
+mountTts(app, { who: voiceWho.who, log: logVoice });
 mountEntryUnderstand(app, voiceWho);
 
 // ---------- read-only stock / sales / orders views ----------

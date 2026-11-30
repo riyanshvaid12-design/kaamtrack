@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../lib/store.jsx';
 import { answerOwner, detectLang, greetingBoth, suggestions, toSpeech } from '../../lib/ownerAssistant.js';
 import { isNewOrder, mergeOrder, missingOf, orderRow, orderSpeech, parseOrderFields, parseYesNo } from '../../lib/ownerOrder.js';
-import { LOCALES, ensureMicPermission, listen, recognitionSupported, speak, stopAll } from '../../lib/voice.js';
+import { LOCALES, ensureMicPermission, listen, recognitionSupported, setVoiceAuth, speak, stopAll } from '../../lib/voice.js';
 import { DEFAULT_PIN, ownerPin } from '../../lib/sync.js';
 import { purchaseAnswer, purchaseRow, purchaseSpeech, purchaseTurn } from '../../lib/voicePurchase.js';
 import { approvalReply, pendingWorkers, stagesText } from '../../lib/workerJoin.js';
@@ -18,7 +18,7 @@ import { isNewDesign, setupTurn } from '../../lib/voiceSetup.js';
 import { joinUi } from '../../lib/i18nJoin.js';
 import { localName } from '../../lib/i18n.js';
 import { IconMic, IconX } from '../icons.jsx';
-import { ownerCloud, useAiVoice } from '../../lib/cloudVoice.js';
+import { ownerCloud, refreshCloudStatus, useAiVoice } from '../../lib/cloudVoice.js';
 import AiVoiceBadge from '../AiVoiceBadge.jsx';
 
 // The business module (sales / stock / orders) is optional: used when present, otherwise the
@@ -367,6 +367,9 @@ export default function OwnerAssistant() {
 
   /** Greet (optional), then listen → answer → listen … until stopped. */
   async function converse({ greet }) {
+    // Gemini's voice for the greeting too (it needs to know who is asking, like the mic does).
+    setVoiceAuth(ownerCloud(ownerPin.get() ?? DEFAULT_PIN).headers);
+    refreshCloudStatus();
     const id = ++run.current;
     const alive = () => run.current === id;
     stopAll();

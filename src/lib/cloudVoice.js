@@ -23,7 +23,7 @@ export const recorderSupported = Boolean(
 // ---------- does the server have Whisper? ----------
 const STATUS_TTL_MS = 5 * 60 * 1000;
 const DOWN_MS = 15 * 1000; // after an error, use the browser's recogniser briefly (it is much worse at Hindi)
-let status = { whisper: false, wispr: false, checkedAt: 0, downUntil: 0, deniedFor: new Set() };
+let status = { whisper: false, wispr: false, tts: false, checkedAt: 0, downUntil: 0, deniedFor: new Set() };
 let statusPromise = null;
 const subs = new Set();
 const emit = () => subs.forEach((fn) => fn());
@@ -46,6 +46,7 @@ export function refreshCloudStatus(force = false) {
     .then((b) => {
       status.whisper = Boolean(b?.whisper);
       status.wispr = Boolean(b?.wispr);
+      status.tts = Boolean(b?.tts);
     })
     .catch(() => {
       status.whisper = false;
@@ -423,3 +424,6 @@ export async function toWav16k(blob) {
     return null;
   }
 }
+
+/** Does the server speak with Gemini's voice? */
+export const ttsReady = () => status.tts;
