@@ -111,3 +111,57 @@ test('connect with /start code, then alerts and the evening summary reach the ow
     process.env.TELEGRAM_BOT_TOKEN = '';
   }
 });
+
+test('the owner asks by text and by voice note; strangers get nothing', async () => {
+  const sent = [];
+  const queue = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      if (req.url.includes('/file/')) return res.end(Buffer.from('OggS-fake-voice'));
+      const method = req.url.split('/').pop();
+      const json = body ? JSON.parse(body) : {};
+      let result = true;
+      if (method === 'getUpdates') result = queue.splice(0);
+      else if (method === 'getFile') result = { file_path: 'voice/file_1.oga', file_size: 15 };
+      else if (method === 'sendMessage') sent.push(json);
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ok: true, result }));
+    });
+  });
+  const port = await listen(server);
+  process.env.TELEGRAM_API_URL = `http://127.0.0.1:${port}`;
+  process.env.TELEGRAM_BOT_TOKEN = '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ_test';
+  process.env.TELEGRAM_CHAT_ID = '4242';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kt-tg-'));
+  const asked = [];
+  const heardAudio = [];
+  const brain = {
+    answer: async (q) => (asked.push(q), `जवाब: ${q}`),
+    transcribe: async (audio, mime) => (heardAudio.push([audio.toString(), mime]), { ok: true, text: 'आज कितना बना' }),
+  };
+  const tg = createTelegram({ dataDir: dir, getState: () => ({ ...seedSetup(), ledger: [] }), brain });
+  try {
+    queue.push(
+      { update_id: 1, message: { text: 'stock kitna hai?', chat: { id: 4242 } } },
+      { update_id: 2, message: { voice: { file_id: 'F1', duration: 3, mime_type: 'audio/ogg' }, chat: { id: 4242 } } },
+      { update_id: 3, message: { text: 'mera data do', chat: { id: 999 } } },
+      { update_id: 4, message: { text: '/help', chat: { id: 4242 } } },
+    );
+    for (let i = 0; i < 100 && sent.length < 3; i++) await new Promise((r) => setTimeout(r, 30));
+    const texts = sent.map((m) => m.text);
+    assert.equal(sent.length, 3, texts.join(' | '));
+    assert.ok(sent.every((m) => m.chat_id === '4242'), 'only the owner chat is answered');
+    assert.ok(texts.includes('जवाब: stock kitna hai?'));
+    assert.ok(texts.some((t) => t.startsWith('🎙️ “आज कितना बना”') && t.endsWith('जवाब: आज कितना बना')));
+    assert.ok(texts.some((t) => /आज कितना बना\?/.test(t) && t.includes('/summary')), 'help text');
+    assert.deepEqual(heardAudio, [['OggS-fake-voice', 'audio/ogg']]);
+    assert.deepEqual(asked.sort(), ['stock kitna hai?', 'आज कितना बना'].sort());
+  } finally {
+    tg.stop();
+    server.close();
+    process.env.TELEGRAM_BOT_TOKEN = '';
+    delete process.env.TELEGRAM_CHAT_ID;
+  }
+});

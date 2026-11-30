@@ -265,12 +265,14 @@ function entities(text, state) {
     : [];
 
   // Product by name (unique best overlap).
+  const NOT_PRODUCT = new Set(['bana', 'bani', 'bane', 'banaa', 'banaya', 'banai', 'banta', 'banti', 'bante', 'banega', 'banenge', 'banna', 'banne', 'kitna', 'kitne', 'kitni']);
   let product = null;
   let best = 0;
   let tie = false;
   const tokenSet = new Set(tokens);
   for (const p of state.products) {
-    const near = (w) => tokenSet.has(w) || (/^[a-z]{4,}$/.test(w) && tokens.some((t) => t.length >= 4 && t.slice(0, 4) === w.slice(0, 4)));
+    // Fuzzy prefix match, but never on everyday verbs: "kitna bana" must not mean "Banarasi".
+    const near = (w) => tokenSet.has(w) || (/^[a-z]{4,}$/.test(w) && tokens.some((t) => t.length >= 4 && !NOT_PRODUCT.has(t) && t.slice(0, 4) === w.slice(0, 4)));
     const score = [...new Set(productWords(p))].filter(near).length;
     if (score > best) [product, best, tie] = [p, score, false];
     else if (score && score === best) tie = true;

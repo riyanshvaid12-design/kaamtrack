@@ -37,7 +37,8 @@ import { createStorage } from './storage.js';
 import { createOwnerPin } from './ownerPin.js';
 import { applySetupPatch, checkPatch } from '../src/lib/setupPatch.js';
 import { mountAi } from './ai.js';
-import { mountStt } from './stt.js';
+import { mountStt, transcribe, vocabularyPrompt } from './stt.js';
+import { answerOwnerText } from './ownerBrain.js';
 import { createTelegram } from './telegram.js';
 import { mountEntryUnderstand, mountUnderstand } from './understand.js';
 import { createWorkerAccess } from './workerAccess.js';
@@ -371,7 +372,15 @@ app.post('/api/worker/task', (req, res) => {
 // ---------- owner voice assistant: optional AI fallback (only with GROQ_API_KEY) ----------
 mountAi(app, () => state, requireOwner);
 mountUnderstand(app, () => state, requireOwner);
-const telegram = createTelegram({ dataDir: DATA_DIR, getState: () => state });
+// The owner can also ask by Telegram text or voice note: the same brain, the same Whisper.
+const telegram = createTelegram({
+  dataDir: DATA_DIR,
+  getState: () => state,
+  brain: {
+    answer: (text) => answerOwnerText(text, state, { lang: state.business?.lang === 'en' ? 'en' : 'hi' }),
+    transcribe: (audio, mime) => transcribe(audio, mime, { lang: 'hi', prompt: vocabularyPrompt(state, 'hi') }),
+  },
+});
 telegram.mount(app, requireOwner);
 
 // ---------- AI voice: Groq Whisper speech-to-text for phone mics (only with GROQ_API_KEY) ----------

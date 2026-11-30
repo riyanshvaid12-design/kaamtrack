@@ -4,6 +4,10 @@
 // taps Start in Telegram, and the server (polling getUpdates for up to 10 minutes) saves that chat.
 // TELEGRAM_CHAT_ID can be set instead. The chat id lives in DATA_DIR/telegram.json.
 //
+// The owner can also WRITE to the bot (text or a voice note) and ask anything the voice assistant
+// answers ("aaj kitna bana?", "Mehta ka order kahan hai?", "resham kitna bacha?"). Voice notes go
+// through the same Whisper as the phone mic. Only the connected owner chat is answered.
+//
 // What is sent: the evening summary at the owner's time (default 7 PM; it lists late orders, purchases
 // to check, short handovers and tasks behind), every new sale and raw-material purchase, and a new
 // worker waiting for approval. Never worker production entries. Plain text; a Telegram failure never
@@ -27,17 +31,41 @@ const SUMMARY_WINDOW_MIN = 120; // after a restart, send a missed summary only w
 
 export const telegramEnabled = () => /^\d+:[\w-]{20,}$/.test(TOKEN());
 
-async function call(method, body, { timeoutMs = 10000 } = {}) {
+async function call(method, body, { timeoutMs = 10000, signal = null } = {}) {
+  const timeout = AbortSignal.timeout(timeoutMs);
   const res = await fetch(`${API()}/bot${TOKEN()}/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body ?? {}),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout,
   });
   const json = await res.json().catch(() => null);
-  if (!json?.ok) throw new Error(`telegram ${method} ${res.status}`); // never include the token
+  if (!json?.ok) throw Object.assign(new Error(`telegram ${method} ${res.status}`), { status: res.status }); // never include the token
   return json.result;
 }
+
+/** Download a file the owner sent (a voice note). Resolves a Buffer, or null. */
+async function download(fileId, maxBytes = 3 * 1024 * 1024) {
+  try {
+    const f = await call('getFile', { file_id: fileId });
+    if (!f?.file_path || (f.file_size && f.file_size > maxBytes)) return null;
+    const res = await fetch(`${API()}/file/bot${TOKEN()}/${f.file_path}`, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    return buf.length && buf.length <= maxBytes ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+const HELP_TEXT = [
+  'नमस्ते जी! मुझसे कारखाने के बारे में कुछ भी पूछिए, लिखकर या 🎙️ वॉइस नोट से:',
+  '• आज कितना बना?',
+  '• Mehta का ऑर्डर कहाँ है?',
+  '• स्टॉक कितना है? रेशम कितना बचा?',
+  '• इस हफ़्ते की मज़दूरी?  • आज के टास्क?',
+  '/summary — आज का सारांश अभी',
+].join(String.fromCharCode(10));
 
 const inr = (v) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(v) || 0);
 const productName = (state, id, fallback) => fallback?.hi || fallback?.en || (state?.products ?? []).find((p) => p.id === id)?.name?.hi || '';
@@ -74,7 +102,11 @@ const added = (before, after, sheet) => {
 
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 
-export function createTelegram({ dataDir, getState, now = () => new Date() }) {
+/**
+ * brain (optional): { answer(text) → Promise<string>, transcribe(buffer, mime) → Promise<{ok,text}> }.
+ * Without it the bot only sends alerts.
+ */
+export function createTelegram({ dataDir, getState, now = () => new Date(), brain = null }) {
   const file = path.join(dataDir, 'telegram.json');
   let saved = {};
   try {
@@ -120,37 +152,85 @@ export function createTelegram({ dataDir, getState, now = () => new Date() }) {
     }
   }
 
-  async function poll() {
+  // ---------- listening to the bot: the connect code, and the owner's questions ----------
+  let stopped = false;
+  const loopAbort = new AbortController();
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms).unref?.());
+
+  async function handle(u) {
+    const msg = u.message;
+    if (!msg?.chat) return;
+    const from = String(msg.chat.id);
+    const text = String(msg.text ?? '').trim();
+    const m = /^\/start\s+(\S+)/.exec(text);
+    if (pending && m && m[1] === pending.code) {
+      saved.chatId = from;
+      pending = null;
+      save();
+      console.log('[telegram] owner chat connected');
+      await send('✅ KaamTrack जुड़ गया। अब मालिक की सूचनाएँ यहीं आएँगी, और आप यहीं लिखकर या बोलकर कुछ भी पूछ सकते हैं।\nKaamTrack is connected. Alerts come here, and you can ask anything by text or voice note.');
+      return;
+    }
+    if (!brain || !chatId() || from !== chatId()) return; // only the owner's own chat is answered
+    if (/^\/(start|help)\b/.test(text)) return void send(HELP_TEXT);
+    if (/^\/summary\b|^(summary|सारांश)$/i.test(text)) {
+      let sum = '';
+      try {
+        sum = eveningSummary(getState(), 'hi', now()).text;
+      } catch {
+        /* ignore */
+      }
+      return void send(sum || 'अभी सारांश नहीं बन सका।');
+    }
+    const voice = msg.voice ?? msg.audio ?? null;
+    call('sendChatAction', { chat_id: from, action: 'typing' }).catch(() => {});
+    let question = text;
+    let heard = '';
+    if (voice?.file_id) {
+      if ((voice.duration ?? 0) > 90) return void send('🎙️ वॉइस नोट 1 मिनट से छोटा भेजिए।');
+      const audio = await download(voice.file_id);
+      const r = audio ? await brain.transcribe(audio, voice.mime_type || 'audio/ogg').catch(() => null) : null;
+      if (!r?.ok || !r.text) return void send('🎙️ आवाज़ समझ नहीं आई। एक बार फिर बोलिए या लिखकर भेजिए।');
+      question = heard = r.text;
+    }
+    if (!question) return;
+    let answer = '';
+    try {
+      answer = await brain.answer(question);
+    } catch (e) {
+      console.warn('[telegram] answer failed:', e.message);
+    }
+    await send(`${heard ? `🎙️ “${heard}”\n\n` : ''}${answer || 'माफ़ कीजिए, अभी जवाब नहीं बन सका। थोड़ी देर में फिर पूछिए।'}`);
+  }
+
+  async function loop() {
     if (polling) return;
     polling = true;
     try {
-      while (pending && Date.now() < pending.until) {
+      while (!stopped && telegramEnabled() && (pending || (brain && chatId()))) {
+        if (pending && Date.now() > pending.until) pending = null;
         let updates = [];
+        const t0 = Date.now();
         try {
-          updates = await call('getUpdates', { offset, timeout: 20, allowed_updates: ['message'] }, { timeoutMs: 30000 });
+          updates = await call('getUpdates', { offset, timeout: 25, allowed_updates: ['message'] }, { timeoutMs: 35000, signal: loopAbort.signal });
         } catch (e) {
+          if (stopped) break;
+          // 409: another copy of the app (a laptop?) is reading the same bot. Back off, don't fight.
           console.warn('[telegram] getUpdates failed:', e.message);
-          await new Promise((r) => setTimeout(r, 5000));
+          await wait(e.status === 409 ? 30000 : 5000);
           continue;
         }
         for (const u of updates) {
           offset = Math.max(offset, u.update_id + 1);
-          const text = String(u.message?.text ?? '').trim();
-          const m = /^\/start\s+(\S+)/.exec(text);
-          if (pending && m && m[1] === pending.code && u.message?.chat?.id != null) {
-            saved.chatId = String(u.message.chat.id);
-            pending = null;
-            save();
-            console.log('[telegram] owner chat connected');
-            await send('✅ KaamTrack जुड़ गया। अब मालिक की सूचनाएँ यहीं आएँगी।\nKaamTrack is connected. Owner alerts will come here.');
-          }
+          handle(u).catch((e) => console.warn('[telegram] message failed:', e.message));
         }
+        if (!updates.length && Date.now() - t0 < 1000) await wait(1000); // never spin
       }
     } finally {
-      pending = null;
       polling = false;
     }
   }
+  const poll = loop;
 
   // ---------- the evening summary ----------
   function maybeSendSummary() {
@@ -171,8 +251,12 @@ export function createTelegram({ dataDir, getState, now = () => new Date() }) {
     }
     send(text);
   }
-  const timer = setInterval(maybeSendSummary, 60 * 1000);
+  const timer = setInterval(() => {
+    maybeSendSummary();
+    loop(); // (re)start listening if it stopped (e.g. after the owner connected)
+  }, 60 * 1000);
   timer.unref?.();
+  setTimeout(() => loop(), 0);
 
   /** Mount the owner routes. requireOwner: the owner PIN middleware from index.js. */
   function mount(app, requireOwner) {
@@ -221,5 +305,10 @@ export function createTelegram({ dataDir, getState, now = () => new Date() }) {
     if (event?.type === 'sale' && !event.held) send(saleText(getState(), event));
   }
 
-  return { send, mount, maybeSendSummary, notifySetup, notifyEvent, stop: () => clearInterval(timer) };
+  const stop = () => {
+    stopped = true;
+    clearInterval(timer);
+    loopAbort.abort();
+  };
+  return { send, mount, maybeSendSummary, notifySetup, notifyEvent, handle, stop };
 }
