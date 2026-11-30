@@ -5,7 +5,6 @@ import DataTable from '../../components/ui/DataTable.jsx';
 import { Button, PageHeader } from '../../components/ui/parts.jsx';
 import StockPanels from '../../components/owner/StockPanels.jsx';
 import DashboardOverview from '../../components/owner/DashboardOverview.jsx';
-import DaySummary from '../../components/owner/DaySummary.jsx';
 import TaskBoard from '../../components/owner/TaskBoard.jsx';
 import { dashStrings } from '../../lib/i18nDashboard.js';
 import { NewWorkersCard } from '../../components/owner/NewWorkers.jsx';
@@ -39,8 +38,6 @@ export default function DashboardPage() {
       />
 
       <NewWorkersCard />
-
-      <DaySummary />
 
       <TaskBoard />
 

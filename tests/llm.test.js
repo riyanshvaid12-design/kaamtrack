@@ -109,3 +109,33 @@ test('llm: speech-to-text falls back to the second key with the same Whisper mod
   assert.deepEqual(models, ['whisper-large-v3-turbo', 'whisper-large-v3-turbo']);
   clean();
 });
+
+test('llm: with a Gemini key Gemini answers first (thinking off); AI_PRIMARY=groq keeps Groq first', async () => {
+  clean();
+  process.env.GROQ_API_KEY = 'k1';
+  process.env.GEMINI_API_KEY = 'g';
+  assert.deepEqual(LLM.providers('chat').map((p) => p.id), ['gemini', 'groq1']);
+  assert.deepEqual(LLM.providers('stt').map((p) => p.id), ['groq1'], 'listening stays on Groq Whisper');
+  let sent = null;
+  const r = await withFetch(async (url, init) => ((sent = { url: String(url), body: JSON.parse(init.body) }), ok('जी, आज 100 पीस बने।')), () =>
+    LLM.chat({ model: 'openai/gpt-oss-20b', reasoning_effort: 'low', include_reasoning: false, messages: [] }),
+  );
+  assert.equal(r.provider, 'gemini');
+  assert.match(sent.url, /generativelanguage/);
+  assert.equal(sent.body.model, 'gemini-2.5-flash');
+  assert.equal(sent.body.reasoning_effort, 'none');
+  assert.equal('include_reasoning' in sent.body, false);
+  process.env.AI_PRIMARY = 'groq';
+  assert.deepEqual(LLM.providers('chat').map((p) => p.id), ['groq1', 'gemini']);
+  delete process.env.AI_PRIMARY;
+  clean();
+});
+
+test('llm: Gemini refuses a request (400) → Groq still answers', async () => {
+  clean();
+  process.env.GROQ_API_KEY = 'k1';
+  process.env.GEMINI_API_KEY = 'g';
+  const r = await withFetch(async (url) => (String(url).includes('generativelanguage') ? new Response('bad', { status: 400 }) : ok('groq')), () => LLM.chat({ model: 'm', messages: [] }));
+  assert.deepEqual([r.ok, r.provider, r.content], [true, 'groq1', 'groq']);
+  clean();
+});

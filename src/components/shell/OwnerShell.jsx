@@ -11,7 +11,6 @@ import { ui } from '../ui/tokens.js';
 import SyncBadge from '../SyncBadge.jsx';
 import OwnerAssistant from '../owner/OwnerAssistant.jsx';
 import PhoneQrButton from '../owner/PhoneQr.jsx';
-import EveningSummary from '../owner/EveningSummary.jsx';
 
 /** Owner ERP shell: collapsible sidebar + slim top bar + full-width content. */
 export default function OwnerShell() {
@@ -83,7 +82,6 @@ export default function OwnerShell() {
         {/* Content — uses the full width */}
         <main className="min-w-0 flex-1 overflow-y-auto px-4 py-5 lg:px-8 lg:py-6">
           <PendingBanner />
-          <EveningSummary />
           <Outlet />
         </main>
       </div>

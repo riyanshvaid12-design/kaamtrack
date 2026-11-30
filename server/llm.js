@@ -37,14 +37,20 @@ export function providers(kind = 'chat') {
     const fbModel = (process.env.AI_FALLBACK_MODEL || '').trim();
     if (fbKey && fbUrl && fbModel) out.push({ id: 'fallback', vendor: 'other', key: fbKey, url: fbUrl, model: fbModel });
     const gem = (process.env.GEMINI_API_KEY || '').trim();
-    if (gem)
-      out.push({
+    if (gem) {
+      const g = {
         id: 'gemini',
-        vendor: 'other',
+        vendor: 'gemini',
         key: gem,
         url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+        // Flash, not Pro: Pro takes seconds per answer, too slow for a live voice turn.
         model: (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim(),
-      });
+      };
+      // With a Gemini key, Gemini is the brain FIRST (warmer, more human replies); Groq is the backup.
+      // AI_PRIMARY=groq keeps Groq first.
+      if ((process.env.AI_PRIMARY || 'gemini').trim().toLowerCase() === 'groq') out.push(g);
+      else out.unshift(g);
+    }
   }
   const oa = (process.env.OPENAI_API_KEY || '').trim();
   if (oa)
@@ -77,6 +83,8 @@ const RETRY = (status) => status === 401 || status === 403 || status === 404 || 
 function forVendor(body, p) {
   if (p.vendor === 'groq') return body;
   const { reasoning_effort, include_reasoning, ...rest } = body;
+  // Gemini 2.5 Flash "thinks" by default (slow): off for live voice. GEMINI_THINKING=low|medium turns it on.
+  if (p.vendor === 'gemini') return { ...rest, model: p.model, reasoning_effort: (process.env.GEMINI_THINKING || 'none').trim() };
   return { ...rest, model: p.model };
 }
 
@@ -84,7 +92,22 @@ function forVendor(body, p) {
  * Try each provider until one answers. send(p, signal) does the request and returns a Response.
  * Resolves { ok:true, res, provider } or { ok:false, code: 'no-key'|'timeout'|'error', status? }.
  */
+// The last AI calls (which brain answered, how fast), shown in Data & PIN → Voice log.
+const aiLog = [];
+export const aiLogEntries = () => aiLog.slice().reverse();
+const note = (e) => {
+  aiLog.push({ at: new Date().toISOString(), ...e });
+  if (aiLog.length > 60) aiLog.splice(0, aiLog.length - 60);
+};
+
 async function tryAll(kind, timeoutMs, send, label) {
+  const t0 = Date.now();
+  const r = await tryAllInner(kind, timeoutMs, send, label);
+  note({ label, provider: r.provider ?? null, ms: Date.now() - t0, ok: r.ok, code: r.ok ? undefined : `${r.code}${r.status ? ' ' + r.status : ''}` });
+  return r;
+}
+
+async function tryAllInner(kind, timeoutMs, send, label) {
   const all = providers(kind);
   if (!all.length) return { ok: false, code: 'no-key' };
   // Rested providers go last (still tried if nothing else is left).
@@ -100,7 +123,9 @@ async function tryAll(kind, timeoutMs, send, label) {
       if (res.ok) return { ok: true, res, provider: p.id };
       console.warn(`[ai] ${label}: ${p.id} answered ${res.status}`);
       last = { ok: false, code: 'error', status: res.status };
-      if (!RETRY(res.status)) return last;
+      // A 400 from one vendor (e.g. a field it doesn't know) may still work at another vendor.
+      const nextVendor = order[i + 1]?.vendor;
+      if (!RETRY(res.status) && !(res.status === 400 && nextVendor && nextVendor !== p.vendor)) return last;
       rest(kind, p, res.status, res.headers?.get?.('retry-after'));
     } catch (e) {
       const timeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';

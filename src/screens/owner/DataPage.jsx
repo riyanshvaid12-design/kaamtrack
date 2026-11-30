@@ -8,6 +8,7 @@ import { todayInput } from '../../lib/sheets.js';
 import { stockStrings } from '../../lib/i18nStock.js';
 import { Button, PageHeader } from '../../components/ui/parts.jsx';
 import { ui } from '../../components/ui/tokens.js';
+import { SummaryTimeField } from '../../components/owner/EveningSummary.jsx';
 
 function Card({ title, hint, children }) {
   return (
@@ -104,6 +105,10 @@ function TelegramCard() {
         </Button>
       )}
       {note && <p className={`mt-2 text-sm ${note.ok ? 'text-emerald-700' : 'text-red-700'}`}>{note.text}</p>}
+      {/* The daily summary goes to Telegram by itself at this time. */}
+      <div className="mt-3 border-t border-slate-100 pt-3">
+        <SummaryTimeField />
+      </div>
     </Card>
   );
 }
@@ -136,6 +141,21 @@ function VoiceLogCard() {
       }
     >
       <Button onClick={load}>{en ? 'Refresh' : 'फिर से देखें'}</Button>
+      {log?.brain?.length > 0 && (
+        <p className="mt-2 text-xs text-slate-600">
+          {en ? 'AI brain order: ' : 'AI दिमाग़ का क्रम: '}
+          <b>{log.brain.join(' → ')}</b>
+        </p>
+      )}
+      {log?.ai?.length > 0 && (
+        <p className="mt-1 text-xs text-slate-500">
+          {en ? 'Last AI answers: ' : 'पिछले AI जवाब: '}
+          {log.ai
+            .slice(0, 8)
+            .map((a) => `${a.provider ?? '✗'} ${a.ms} ms${a.ok ? '' : ` (${a.code})`}`)
+            .join(' · ')}
+        </p>
+      )}
       {log && !log.ok && <p className="mt-2 text-xs text-red-700">{en ? 'Could not load the log.' : 'लॉग नहीं खुल सका।'}</p>}
       {log?.ok && !rows.length && <p className="mt-2 text-xs text-slate-500">{en ? 'Nothing yet — speak into any mic, then refresh.' : 'अभी कुछ नहीं — कोई भी माइक बोलकर फिर देखें।'}</p>}
       {rows.length > 0 && (
