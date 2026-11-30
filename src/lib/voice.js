@@ -68,7 +68,7 @@ export const IS_IOS =
     (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1));
 const IOS_START_DELAY_MS = 350; // let the spoken prompt / beep release the audio first
 const SPEECH_GRACE_MS = 4000; // once speech is detected, wait this long for words to arrive
-const CLOUD_SILENCE_MS = 2200; // AI voice: shortest pause that ends a recording (the worker screen uses 2.5 s)
+const CLOUD_SILENCE_MS = 1400; // AI voice: shortest pause that ends a recording (the worker screen uses 1.6 s)
 const MAX_RESTARTS = IS_IOS ? 20 : 8; // Safari ends a session after nearly every phrase
 
 /**
@@ -99,7 +99,7 @@ export function joinResults(results, ios = IS_IOS) {
  * The browser's own recogniser. Listen until the worker stops talking. Resolves with the transcript ('' if nothing was heard,
  * null if cancelled). Rejects with { code } on hard errors (denied, no mic, network…).
  */
-function listenBrowser({ lang = LOCALES.hi, silenceMs = 2500, startTimeoutMs = 10000, maxMs = 30000, onInterim } = {}) {
+function listenBrowser({ lang = LOCALES.hi, silenceMs = 1600, startTimeoutMs = 10000, maxMs = 30000, onInterim } = {}) {
   if (!Recognition) return Promise.reject(fail('unsupported'));
   active?.cancel();
 
@@ -216,7 +216,7 @@ function listenBrowser({ lang = LOCALES.hi, silenceMs = 2500, startTimeoutMs = 1
  * problem (no key, network, timeout, refused) falls back to the browser's recogniser below.
  */
 export async function listen(opts = {}) {
-  const { cloud, lang = LOCALES.hi, silenceMs = 2500, startTimeoutMs = 10000, maxMs = 30000, onInterim } = opts;
+  const { cloud, lang = LOCALES.hi, silenceMs = 1600, startTimeoutMs = 10000, maxMs = 30000, onInterim } = opts;
   if (!cloud) return listenBrowser(opts);
   await refreshCloudStatus(); // cached; a quick check at most every few minutes
   if (!cloudReady(cloud.key)) return listenBrowser(opts);
@@ -328,7 +328,7 @@ export function speak(text, lang = LOCALES.hi) {
     u.lang = lang;
     const voice = pickVoice(lang);
     if (voice) u.voice = voice;
-    u.rate = 0.95;
+    u.rate = 1.05; // a touch quicker: replies feel like a person, not a machine reading slowly
     let settled = false;
     const done = () => {
       if (settled) return;

@@ -30,7 +30,7 @@ import { workerCloud } from './cloudVoice.js';
 // Each phone is locked to its worker after a one-time pick (see workerLock.js).
 const loadWorker = lockedWorker;
 const saveWorker = setLockedWorker;
-const AUTO_SAVE_MS = 4000; // a clear entry saves by itself after the read-back unless the worker says "नहीं"
+const AUTO_SAVE_MS = 3000; // a clear entry saves by itself after the read-back unless the worker says "नहीं"
 const MAX_TURNS = 8; // the little conversation shown under the mic
 
 const EMPTY = {
@@ -748,11 +748,7 @@ export function useReportSession() {
       setAutoUntil(null);
       if (!alive() || text === null) return; // cancelled
       setTranscript(text);
-      if (text) {
-        setPhase('heard'); // let the worker see their words were caught
-        await new Promise((r) => setTimeout(r, 350));
-        if (!alive()) return;
-      }
+      if (text) setPhase('heard'); // the worker sees their words while the answer is worked out
 
       let result;
       if (!text && autoWait) {

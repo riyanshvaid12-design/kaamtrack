@@ -261,6 +261,14 @@ export default function OwnerAssistant() {
     add({ from: 'me', text: question });
     setPhase('thinking');
     // With Groq on, let the AI read an order said in everyday words ("Sharma ji ko 500 saree chahiye").
+    // Speed: the order-understanding call and the AI answer for a plain question run at the SAME
+    // time (each ~0.5 s), instead of one after the other. An unused answer is simply dropped.
+    const early = answerOwner(question, getLatest(), { lang, biz });
+    const quiet = Boolean(purchaseFlow.current || taskFlow.current || orderFlow.current);
+    const askEarly =
+      aiOn && !quiet && !['bye', 'hello', 'empty'].includes(early.intent)
+        ? askServerAi(question, early.lang, early.intent === 'unknown' ? null : early.text)
+        : null;
     let ai = null;
     if (aiOn && !purchaseFlow.current && !taskFlow.current && !orderFlow.current?.confirming) {
       ai = await understandServer(question, orderFlow.current);
@@ -288,13 +296,13 @@ export default function OwnerAssistant() {
       await speak(toSpeech(material, qLang), LOCALES[qLang]);
       return false;
     }
-    const r = answerOwner(question, getLatest(), { lang, biz });
+    const r = early;
     let { text, speech } = r;
     // AI brain first (when Groq is on): it answers in a natural, human way. When the rules already
     // worked the answer out, those exact numbers go along as facts the AI must keep. Any AI failure →
     // the rules' answer as before. Greetings and goodbye stay instant.
     if (aiOn && !['bye', 'hello', 'empty'].includes(r.intent)) {
-      const ai = await askServerAi(question, r.lang, r.intent === 'unknown' ? null : r.text);
+      const ai = await (askEarly ?? askServerAi(question, r.lang, r.intent === 'unknown' ? null : r.text));
       if (!alive()) return true;
       if (ai) [text, speech] = [ai, toSpeech(ai, r.lang)];
     }
@@ -350,7 +358,7 @@ export default function OwnerAssistant() {
       setInterim('');
       let heard;
       try {
-        heard = await listen({ lang: LOCALES[lang], cloud: ownerCloud(ownerPin.get() ?? DEFAULT_PIN), silenceMs: 1800, startTimeoutMs: 8000, maxMs: 25000, onInterim: setInterim });
+        heard = await listen({ lang: LOCALES[lang], cloud: ownerCloud(ownerPin.get() ?? DEFAULT_PIN), silenceMs: 1400, startTimeoutMs: 8000, maxMs: 25000, onInterim: setInterim });
       } catch (e) {
         if (alive()) add({ from: 'bot', text: errorText(c, e?.code), tone: 'warn' });
         break;

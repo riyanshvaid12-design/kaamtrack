@@ -180,7 +180,7 @@ export function TaskAssign({ worker }) {
       setPhase('listening');
       let said;
       try {
-        said = await listen({ lang: LOCALES[lang], cloud: workerCloud(worker, workerToken.get()), silenceMs: 1800, startTimeoutMs: 8000, maxMs: 25000, onInterim: setInterim });
+        said = await listen({ lang: LOCALES[lang], cloud: workerCloud(worker, workerToken.get()), silenceMs: 1400, startTimeoutMs: 8000, maxMs: 25000, onInterim: setInterim });
       } catch {
         add('app', C.micNo, 'warn');
         break;
