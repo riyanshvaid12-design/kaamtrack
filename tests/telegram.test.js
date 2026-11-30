@@ -89,6 +89,19 @@ test('connect with /start code, then alerts and the evening summary reach the ow
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(mock.sent.length, before + 1);
 
+    // Sales and purchases go out; production entries never do.
+    const n = mock.sent.length;
+    tg.notifyEvent({ type: 'work', productId: 'p-saree', stageId: 's-weave', good: 50, workerId: 1 });
+    tg.notifyEvent({ type: 'sale', productId: 'p-saree', qty: 20, price: 2500, amount: 50000, party: 'गुप्ता जी' });
+    const before2 = { sales: [], purchases: [{ id: 'old', item: 'रेशम / Silk', qty: 5, unit: 'kg' }], purchaseOrders: [] };
+    const after2 = { ...before2, purchases: [...before2.purchases, { id: 'new', item: 'रेशम / Silk', qty: 40, unit: 'kg', rate: 600, party: 'Shah Yarn' }] };
+    tg.notifySetup(before2, after2);
+    await new Promise((r) => setTimeout(r, 50));
+    const out = mock.sent.slice(n).map((m) => m.text);
+    assert.equal(out.length, 2, out.join(' | '));
+    assert.match(out[0], /बिक्री: 20 पीस .*गुप्ता जी · ₹50,000/);
+    assert.match(out[1], /ख़रीद: 40 kg रेशम — Shah Yarn · ₹600\/kg = ₹24,000/);
+
     await fetch(`${base}/api/owner/telegram/disconnect`, { method: 'POST' });
     assert.equal(await tg.send('x'), false);
   } finally {

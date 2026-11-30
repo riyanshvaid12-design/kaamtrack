@@ -40,7 +40,6 @@ import { mountAi } from './ai.js';
 import { mountStt } from './stt.js';
 import { createTelegram } from './telegram.js';
 import { mountEntryUnderstand, mountUnderstand } from './understand.js';
-import { itemLabel } from '../src/lib/voicePurchase.js';
 import { createWorkerAccess } from './workerAccess.js';
 import { canConfirmPurchases, canPurchase, checkSignup, isPending, isRejected, signupWorker } from '../src/lib/workerJoin.js';
 import { buildPurchase, confirmPatch } from '../src/lib/voicePurchase.js';
@@ -198,6 +197,7 @@ app.post('/api/event', (req, res) => {
   storage.appendEvent(event); // disk first, then memory — never acknowledge an unsaved entry
   state.ledger.push(event);
   broadcast('event', { event });
+  telegram?.notifyEvent(event); // sales only, never production entries
   res.status(201).json({ ok: true, event });
 });
 
@@ -213,9 +213,11 @@ app.post('/api/setup', requireOwner, (req, res) => {
   } else next = { ...pickSetup(state), ...whole };
   const error = checkSetup(_patch !== undefined ? next : whole);
   if (error) return res.status(400).json({ ok: false, error });
+  const before = pickSetup(state);
   storage.saveSetup(next);
   Object.assign(state, next);
   broadcast('setup', { setup: next });
+  telegram?.notifySetup(before, next);
   res.json({ ok: true, setup: next });
 });
 
@@ -261,7 +263,9 @@ app.get('/api/stream', (req, res) => {
 // ---------- worker phones: join code, self sign-up, Store / Supervisor purchases ----------
 const access = createWorkerAccess(DATA_DIR);
 function saveSetupNow(next) {
+  const before = pickSetup(state);
   storage.saveSetup(next);
+  telegram?.notifySetup(before, next);
   Object.assign(state, next);
   broadcast('setup', { setup: next });
 }
@@ -326,11 +330,6 @@ app.post('/api/worker/purchase', (req, res) => {
   const built = buildPurchase(req.body?.kind, req.body?.row, state, w);
   if (built.error) return res.status(400).json({ ok: false, code: built.error });
   saveSetupNow({ ...pickSetup(state), [built.sheet]: [...(state[built.sheet] ?? []), built.row] });
-  if (built.row?.toCheck) {
-    const x = built.row;
-    const by = w.name?.hi || w.name?.en || `#${w.id}`;
-    telegram?.send(`🧾 ख़रीद जाँचनी है: ${x.qty ?? ''} ${x.unit ?? ''} ${itemLabel(x.item, 'hi')}${x.party ? ` · ${x.party}` : ''}${x.rate !== '' && x.rate != null ? ` · ₹${x.rate}` : ''} — ${by} ने दर्ज की।`);
-  }
   res.status(201).json({ ok: true, sheet: built.sheet, row: built.row });
 });
 
