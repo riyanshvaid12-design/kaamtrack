@@ -447,7 +447,7 @@ export function briefing(state, preset = 'today', lang = 'hi', now = new Date())
     purchasesAmount: purchases.reduce((n, r) => n + r.amount, 0),
     readyTotal: stock.reduce((n, r) => n + r.ready, 0),
     readyValue: stock.reduce((n, r) => n + r.ready * r.price, 0),
-    ready: stock.map((r) => ({ productId: r.productId, product: nameOf(r.product, lang), code: r.code, ready: r.ready, price: r.price })),
+    ready: stock.map((r) => ({ productId: r.productId, product: nameOf(r.product, lang), code: r.code, ready: r.ready, price: r.price, moved: r.opening + r.finished + r.sold })),
     wipTotal: wip.reduce((n, w) => n + w.total, 0),
     disputes: disputes(state.ledger ?? []).length,
     bottlenecks: necks,

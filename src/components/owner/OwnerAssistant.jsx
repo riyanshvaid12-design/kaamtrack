@@ -13,6 +13,7 @@ import { approvalReply, pendingWorkers, stagesText } from '../../lib/workerJoin.
 import { taskAnswer, taskTurn } from '../../lib/voiceTask.js';
 import { isOwnerSale, saleRow, saleTurn } from '../../lib/ownerSale.js';
 import { countTurn, withCount } from '../../lib/counts.js';
+import { isNewDesign, setupTurn } from '../../lib/voiceSetup.js';
 import { joinUi } from '../../lib/i18nJoin.js';
 import { localName } from '../../lib/i18n.js';
 import { IconMic, IconX } from '../icons.jsx';
@@ -113,7 +114,8 @@ const errorText = (c, code) =>
   code === 'unsupported' ? c.noMic : code === 'denied' ? c.denied : code === 'insecure' ? c.insecure : c.micError;
 
 export default function OwnerAssistant() {
-  const { state, getLatest, addRow, approveWorker, appendEvent, setBusiness } = useStore();
+  const { state, getLatest, addRow, approveWorker, appendEvent, setBusiness, addProduct } = useStore();
+  const setupFlow = useRef(null);
   const lang = state.lang === 'en' ? 'en' : 'hi';
   const c = COPY[lang];
   const [open, setOpen] = useState(false);
@@ -276,6 +278,20 @@ export default function OwnerAssistant() {
   async function respond(question, alive) {
     add({ from: 'me', text: question });
     setPhase('thinking');
+    // A new design and its stages by voice ("naya design kurta pajama, code 12 … stage: katai 10, silai 25").
+    if (setupFlow.current || (isNewDesign(question) && !orderFlow.current && !purchaseFlow.current && !taskFlow.current)) {
+      const flowLang = setupFlow.current?.lang ?? detectLang(question, lang);
+      const r = setupTurn(setupFlow.current, question, getLatest(), { lang: flowLang });
+      if (r) {
+        if (r.save) addProduct(r.save.product);
+        setupFlow.current = r.flow;
+        add({ from: 'bot', text: r.say });
+        if (!alive()) return true;
+        setPhase('speaking');
+        await speak(toSpeech(r.say, flowLang), LOCALES[flowLang]);
+        return false;
+      }
+    }
     // A sale ("…bech di") is handled first and by the rules alone: instant, and never read as a new order.
     const sale = saleFlow.current || isOwnerSale(question) ? saleStep(question) : null;
     if (sale) {
@@ -424,6 +440,7 @@ export default function OwnerAssistant() {
     purchaseFlow.current = null;
     taskFlow.current = null;
     saleFlow.current = null;
+    setupFlow.current = null;
     approvalFocus.current = null;
     setOpen(false);
   };

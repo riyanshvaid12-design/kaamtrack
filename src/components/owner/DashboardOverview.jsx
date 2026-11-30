@@ -298,7 +298,7 @@ export default function DashboardOverview() {
     ...b.orders.filter((o) => o.overdue).map((o) => ({ tone: 'dispute', text: D.overdueOrder(o.number, o.customer) })),
     ...b.orders.filter((o) => o.behind).map((o) => ({ tone: 'warn', text: D.behindOrder(o.number, o.customer, o.behindDays, o.daysLeft) })),
     ...bottleneckNotes(state, t).filter((x) => x.tone !== 'ok'),
-    ...b.ready.filter((r) => r.ready <= 0).map((r) => ({ tone: 'warn', text: D.outOfStock(r.product) })),
+    ...b.ready.filter((r) => r.ready <= 0 && r.moved > 0).map((r) => ({ tone: 'warn', text: D.outOfStock(r.product) })),
     ...materialAlerts(state, lang), // raw material short / running low for open orders
     ...qualityAlerts(state, new Date(), lang), // stuck lots, reject spikes
   ];
