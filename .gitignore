@@ -3,7 +3,7 @@ node_modules/
 dist/
 
 # runtime data: the ledger, setup, and the https PRIVATE KEY (data/tls.json) — never commit
-data/
+/data/
 
 # local env / editor / OS files
 .env

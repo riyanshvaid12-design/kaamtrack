@@ -9,6 +9,8 @@ RUN npm ci
 COPY index.html vite.config.js ./
 COPY public ./public
 COPY src ./src
+# the app imports the shared ledger rules from server/
+COPY server ./server
 RUN npm run build
 
 # ---- 2. run the server ----
