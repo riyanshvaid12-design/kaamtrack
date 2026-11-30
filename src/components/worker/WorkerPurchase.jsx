@@ -27,6 +27,20 @@ export default function WorkerPurchase({ worker }) {
   const flow = useRef(null);
   const run = useRef(0);
   useEffect(() => () => ((run.current += 1), stopAll()), []);
+  // The production mic hands over a purchase sentence (src/lib/reportSession.js handOffPurchase).
+  const talkRef = useRef(null);
+  talkRef.current = talk;
+  useEffect(() => {
+    const onPurchase = (e) => {
+      const text = String(e.detail?.text ?? '').trim();
+      if (!text) return;
+      setOpen(true);
+      flow.current = null;
+      talkRef.current?.(text);
+    };
+    window.addEventListener('kaamtrack:purchase', onPurchase);
+    return () => window.removeEventListener('kaamtrack:purchase', onPurchase);
+  }, []);
 
   const add = (from, text, tone) => text && setLines((l) => [...l.slice(-8), { from, text, tone }]);
 
@@ -59,9 +73,14 @@ export default function WorkerPurchase({ worker }) {
     return Boolean(flow.current);
   }
 
-  async function talk() {
+  async function talk(firstText) {
     const id = ++run.current;
     const alive = () => run.current === id;
+    // A purchase said into the main production mic arrives here already written down.
+    if (firstText && !(await respond(firstText, alive))) {
+      if (alive()) setPhase('idle');
+      return;
+    }
     const perm = await ensureMicPermission();
     if (!perm.ok) return add('app', J.micNo, 'warn');
     for (let turn = 0; turn < 8 && alive(); turn++) {
@@ -131,7 +150,7 @@ export default function WorkerPurchase({ worker }) {
           {recognitionSupported ? (
             <button
               type="button"
-              onClick={phase === 'idle' ? talk : halt}
+              onClick={phase === 'idle' ? () => talk() : halt}
               className={`inline-flex h-16 w-full items-center justify-center gap-3 rounded-2xl text-lg font-bold text-white shadow-md transition active:scale-[0.98] ${
                 phase === 'listening' ? 'animate-pulse bg-red-600' : phase === 'speaking' ? 'bg-rani-600' : 'bg-kesar-600 hover:bg-kesar-700'
               }`}

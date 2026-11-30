@@ -11,6 +11,10 @@ import { useSyncExternalStore } from 'react';
 const hasWindow = typeof window !== 'undefined';
 const AudioCtx = hasWindow ? window.AudioContext || window.webkitAudioContext : null;
 const Recorder = hasWindow ? window.MediaRecorder : null;
+const IOS =
+  hasWindow &&
+  typeof navigator !== 'undefined' &&
+  (/iP(hone|ad|od)/.test(navigator.userAgent || '') || (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1));
 
 export const recorderSupported = Boolean(
   AudioCtx && Recorder && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia,
@@ -115,7 +119,10 @@ async function runningContext() {
 }
 
 function pickMime() {
-  const options = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg'];
+  // iPhone: its own AAC/mp4 recording is the reliable one (its newer webm support is not).
+  const options = IOS
+    ? ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm']
+    : ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg'];
   for (const m of options) {
     try {
       if (Recorder.isTypeSupported?.(m)) return m;
@@ -156,13 +163,16 @@ export function createSpeechDetector({ minLevel = 0.006, ratio = 2.2, startFrame
  * promise → { blob, mime, spoke } | null (cancelled) | { unavailable: true } (use the browser instead).
  * Rejects with { code: 'denied'|'no-mic'|'mic-error' } on a microphone problem.
  */
+const DEAD_METER_MS = 7000; // recording length when the level meter can't hear anything
+
 export function recordClip({ silenceMs = 2500, startTimeoutMs = 10000, maxMs = 30000, startDelayMs = 0 } = {}) {
   let finishNow = () => {};
   let cancelNow = () => {};
   let early = null; // finish/cancel pressed before the mic was open
   const promise = (async () => {
+    // No running level meter (iOS before a tap, or after a call): still record, just without
+    // silence detection — the clip ends at "Done" or after a few seconds. Whisper decides.
     const c = await runningContext();
-    if (!c) return { unavailable: true };
     if (startDelayMs) await new Promise((r) => setTimeout(r, startDelayMs));
     let stream;
     try {
@@ -183,11 +193,27 @@ export function recordClip({ silenceMs = 2500, startTimeoutMs = 10000, maxMs = 3
       stream.getTracks().forEach((t) => t.stop());
       return { unavailable: true };
     }
-    const source = c.createMediaStreamSource(stream);
-    const analyser = c.createAnalyser();
-    analyser.fftSize = 1024;
-    source.connect(analyser);
-    const buf = new Float32Array(analyser.fftSize);
+    // iOS may pause the AudioContext when the mic opens (the audio session switches to recording).
+    if (c && c.state !== 'running') await Promise.race([c.resume?.().catch(() => {}), new Promise((r) => setTimeout(r, 300))]);
+    let source = null;
+    let analyser = null;
+    let mute = null;
+    try {
+      if (c) {
+        source = c.createMediaStreamSource(stream);
+        analyser = c.createAnalyser();
+        analyser.fftSize = 1024;
+        source.connect(analyser);
+        // Safari only runs nodes that lead to the speakers: route the meter into a silent gain node.
+        mute = c.createGain();
+        mute.gain.value = 0;
+        analyser.connect(mute);
+        mute.connect(c.destination);
+      }
+    } catch {
+      analyser = null;
+    }
+    const buf = new Float32Array(analyser?.fftSize ?? 1024);
     const chunks = [];
     rec.ondataavailable = (e) => e.data?.size && chunks.push(e.data);
 
@@ -203,7 +229,8 @@ export function recordClip({ silenceMs = 2500, startTimeoutMs = 10000, maxMs = 3
         outcome = how;
         clearInterval(tick);
         try {
-          source.disconnect();
+          source?.disconnect();
+          mute?.disconnect();
         } catch {
           /* ignore */
         }
@@ -212,16 +239,36 @@ export function recordClip({ silenceMs = 2500, startTimeoutMs = 10000, maxMs = 3
       };
       rec.onstop = () => {
         stream.getTracks().forEach((t) => t.stop()); // release the mic so the speaker is loud again (iOS)
+        // Let iOS switch the audio back to playback, so the spoken reply is heard; the next tap or
+        // recording resumes the meter.
+        if (c && IOS) c.suspend?.().catch(() => {});
         if (outcome === 'cancel') return resolve(null);
         const type = rec.mimeType || mime || 'audio/webm';
-        resolve({ blob: new Blob(chunks, { type }), mime: type, spoke: detector.started || detector.maybeSpoke, ms: Date.now() - t0 });
+        // A dead meter (it never moved) can't tell silence from speech: let Whisper decide.
+        resolve({ blob: new Blob(chunks, { type }), mime: type, spoke: detector.started || detector.maybeSpoke || meterDead, ms: Date.now() - t0 });
       };
+      let maxLevel = 0;
+      let meterDead = !analyser;
       const tick = setInterval(() => {
+        const now0 = Date.now();
+        if (!analyser) {
+          if (now0 - t0 >= Math.min(maxMs, DEAD_METER_MS)) close('stop');
+          return;
+        }
         analyser.getFloatTimeDomainData(buf);
         let sum = 0;
         for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
         const now = Date.now();
-        if (detector.push(Math.sqrt(sum / buf.length))) {
+        const level = Math.sqrt(sum / buf.length);
+        maxLevel = Math.max(maxLevel, level);
+        // Some iPhones give the meter nothing but zeros. Then keep recording until "Done",
+        // or a shorter limit, and send the clip anyway instead of throwing the words away.
+        if (!meterDead && !detector.started && now - t0 >= 1500 && maxLevel === 0) meterDead = true;
+        if (meterDead) {
+          if (now - t0 >= Math.min(maxMs, DEAD_METER_MS)) close('stop');
+          return;
+        }
+        if (detector.push(level)) {
           detector.started = true;
           lastSpeech = now;
         }

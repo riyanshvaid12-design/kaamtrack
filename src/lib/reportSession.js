@@ -22,7 +22,8 @@ import { hasSizes, needsSize, parseSize, resolveSize, sizeLabel, sizeList } from
 import { doubtOf, todayTally } from './workerStats.js';
 import { cue } from './earcon.js';
 import { lockedWorker, setLockedWorker, workerToken } from './workerLock.js';
-import { ownStages } from './workerJoin.js';
+import { canPurchase, ownStages } from './workerJoin.js';
+import { purchaseKind } from './voicePurchase.js';
 import { taskProgressSpeech } from './voiceTask.js';
 import { workerCloud } from './cloudVoice.js';
 
@@ -121,6 +122,19 @@ export function useReportSession() {
   const cloudAuth = () => {
     const id = ref.current.identity ?? lockedWorker();
     return workerCloud((getLatest()?.workers ?? []).find((x) => x.id === id), workerToken.get());
+  };
+
+  /**
+   * A Store / Supervisor said a raw-material purchase ("40 kg resham Shah Yarn se 300 rupaye") into the
+   * production mic: pass it to their purchase card instead of reading it as pieces made.
+   */
+  const handOffPurchase = (text) => {
+    if (typeof window === 'undefined' || ref.current.asking != null || ref.current.pending != null) return false;
+    const st = getLatest();
+    const me = (st?.workers ?? []).find((x) => x.id === (ref.current.identity ?? lockedWorker()));
+    if (!me || !canPurchase(me) || !['purchase', 'order', 'receive'].includes(purchaseKind(text, st))) return false;
+    window.dispatchEvent(new CustomEvent('kaamtrack:purchase', { detail: { text } }));
+    return true;
   };
 
   const resetEntry = () => {
@@ -705,6 +719,10 @@ export function useReportSession() {
               : t.speakEntry;
         result = { speech: `${t.didntHear} ${q}`, done: false, progressed: false };
         setMessage({ tone: 'error', text: result.speech });
+      } else if (handOffPurchase(text)) {
+        addTurn('me', text);
+        if (alive()) setPhase('idle');
+        return; // the Store's purchase card (WorkerPurchase) takes the sentence from here
       } else {
         addTurn('me', text);
         result = handleText(text);

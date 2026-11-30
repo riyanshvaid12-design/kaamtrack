@@ -68,6 +68,7 @@ export const IS_IOS =
     (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1));
 const IOS_START_DELAY_MS = 350; // let the spoken prompt / beep release the audio first
 const SPEECH_GRACE_MS = 4000; // once speech is detected, wait this long for words to arrive
+const CLOUD_SILENCE_MS = 3000; // AI voice: pause that ends a recording
 const MAX_RESTARTS = IS_IOS ? 20 : 8; // Safari ends a session after nearly every phrase
 
 /**
@@ -221,7 +222,8 @@ export async function listen(opts = {}) {
   if (!cloudReady(cloud.key)) return listenBrowser(opts);
 
   active?.cancel();
-  const clip = recordClip({ silenceMs, startTimeoutMs: startTimeoutMs + (IS_IOS ? IOS_START_DELAY_MS : 0), maxMs, startDelayMs: IS_IOS ? IOS_START_DELAY_MS : 0 });
+  // Whisper needs the whole sentence: allow a natural pause ("40 kg resham ... Shah Yarn se") before stopping.
+  const clip = recordClip({ silenceMs: Math.max(silenceMs, CLOUD_SILENCE_MS), startTimeoutMs: startTimeoutMs + (IS_IOS ? IOS_START_DELAY_MS : 0), maxMs, startDelayMs: IS_IOS ? IOS_START_DELAY_MS : 0 });
   let cancelled = false;
   const session = { finish: () => clip.finish(), cancel: () => ((cancelled = true), clip.cancel()) };
   active = session;
@@ -286,6 +288,23 @@ function loadVoices() {
 if (synthesisSupported) {
   loadVoices();
   window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
+  // iPhone Safari stays silent unless the first utterance is spoken inside a tap. Speak an empty
+  // one on the first tap, so the replies that come later (after listening / the server) are heard.
+  if (IS_IOS) {
+    const unlock = () => {
+      window.removeEventListener('touchend', unlock, true);
+      window.removeEventListener('click', unlock, true);
+      try {
+        const u = new SpeechSynthesisUtterance(' ');
+        u.volume = 0;
+        window.speechSynthesis.speak(u);
+      } catch {
+        /* ignore */
+      }
+    };
+    window.addEventListener('touchend', unlock, { capture: true, passive: true });
+    window.addEventListener('click', unlock, { capture: true, passive: true });
+  }
 }
 function pickVoice(lang) {
   const base = lang.split('-')[0];
@@ -296,7 +315,10 @@ function pickVoice(lang) {
 export function speak(text, lang = LOCALES.hi) {
   if (!synthesisSupported || !text) return Promise.resolve();
   const synth = window.speechSynthesis;
-  synth.cancel();
+  // Cancelling when nothing is playing makes iPhone Safari drop the next utterance silently.
+  if (synth.speaking || synth.pending) synth.cancel();
+  if (IS_IOS) synth.resume?.(); // a paused engine (after a call / the lock screen) never speaks
+  if (!voices.length) loadVoices();
   return new Promise((resolve) => {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = lang;
@@ -313,6 +335,28 @@ export function speak(text, lang = LOCALES.hi) {
     u.onend = done;
     u.onerror = done;
     const guard = setTimeout(done, 2500 + text.length * 120); // Chrome sometimes never fires onend
+    // iPhone sometimes swallows an utterance right after the mic closes: if it hasn't started
+    // within a second, nudge the engine and say it once more.
+    let started = false;
+    u.onstart = () => (started = true);
+    if (IS_IOS)
+      setTimeout(() => {
+        if (started || settled) return;
+        try {
+          u.onend = u.onerror = null; // cancelling it must not end this speak()
+          synth.cancel();
+          synth.resume?.();
+          const again = new SpeechSynthesisUtterance(text);
+          again.lang = u.lang;
+          if (u.voice) again.voice = u.voice;
+          again.rate = u.rate;
+          again.onend = done;
+          again.onerror = done;
+          synth.speak(again);
+        } catch {
+          /* leave it to the guard */
+        }
+      }, 1000);
     synth.speak(u);
   });
 }
@@ -320,5 +364,5 @@ export function speak(text, lang = LOCALES.hi) {
 /** Stop everything: listening and speaking. */
 export function stopAll() {
   stopListening();
-  if (synthesisSupported) window.speechSynthesis.cancel();
+  if (synthesisSupported && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) window.speechSynthesis.cancel();
 }
