@@ -159,7 +159,7 @@ export function useReportSession() {
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json', ...auth.headers },
         body: JSON.stringify({ text }),
-        signal: AbortSignal.timeout?.(8000), // Gemini first, then Groq as backup: leave time for both
+        signal: AbortSignal.timeout?.(15000), // Gemini first, then Groq: wait for the AI, the rules are the last resort
       });
       r = await res.json();
     } catch {
