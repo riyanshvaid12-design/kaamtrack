@@ -79,6 +79,12 @@ export const api = {
   workerTask: (body) => request('/api/worker/task', { method: 'POST', body: JSON.stringify(body) }),
   confirmPurchase: (body) => request('/api/worker/purchase-confirm', { method: 'POST', body: JSON.stringify(body) }),
   restore: (data) => request('/api/restore', { method: 'POST', body: JSON.stringify(data), timeout: 120000 }),
+  /** The whole business as one Excel workbook (a tab per sheet) as a Blob. */
+  workbook: async (range = 'month', lang = 'hi') => {
+    const res = await fetch(`/api/export.xlsx?range=${encodeURIComponent(range)}&lang=${lang === 'en' ? 'en' : 'hi'}`, { cache: 'no-store', headers: { 'X-Owner-Pin': ownerPin.get() ?? DEFAULT_PIN } });
+    if (!res.ok) throw new Error(`workbook ${res.status}`);
+    return res.blob();
+  },
   /** The full backup file (setup + ledger) as a Blob. */
   backup: async () => {
     const res = await fetch('/api/backup', { cache: 'no-store', headers: { 'X-Owner-Pin': ownerPin.get() ?? DEFAULT_PIN } });

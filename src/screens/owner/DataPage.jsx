@@ -184,6 +184,27 @@ export default function DataPage() {
     }
   };
 
+  const saveBlob = (blob, name) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const excel = async (range) => {
+    setBusy(true);
+    try {
+      saveBlob(await api.workbook(range, state.lang), `kaamtrack-${range}-${todayInput()}.xlsx`);
+    } catch {
+      say('error', S.failed);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const backup = async () => {
     setBusy(true);
     try {
@@ -244,6 +265,26 @@ export default function DataPage() {
         </p>
       )}
       <div className="grid gap-4 lg:grid-cols-2">
+        <Card
+          title={state.lang === 'en' ? 'Excel workbook' : 'एक्सेल वर्कबुक'}
+          hint={
+            state.lang === 'en'
+              ? 'Everything in one file, a tab each: Orders, Production, Stock, Sales, Purchases, Raw material, Wages, Quality, Audit.'
+              : 'सब कुछ एक फ़ाइल में, हर शीट अलग टैब: ऑर्डर, उत्पादन, स्टॉक, बिक्री, ख़रीद, कच्चा माल, मज़दूरी, क्वालिटी, ऑडिट।'
+          }
+        >
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" disabled={busy} onClick={() => excel('month')}>
+              ⬇ {state.lang === 'en' ? 'This month' : 'इस महीने की'}
+            </Button>
+            <Button disabled={busy} onClick={() => excel('week')}>
+              {state.lang === 'en' ? 'This week' : 'इस हफ़्ते की'}
+            </Button>
+            <Button disabled={busy} onClick={() => excel('all')}>
+              {state.lang === 'en' ? 'Everything' : 'पूरा हिसाब'}
+            </Button>
+          </div>
+        </Card>
         <Card title={S.backupTitle} hint={S.backupHint}>
           <Button variant="primary" disabled={busy} onClick={backup}>
             ⬇ {S.backupNow}

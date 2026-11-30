@@ -39,6 +39,8 @@ import { applySetupPatch, checkPatch } from '../src/lib/setupPatch.js';
 import { mountAi } from './ai.js';
 import { mountStt, transcribe, vocabularyPrompt } from './stt.js';
 import { answerOwnerText } from './ownerBrain.js';
+import { workbook } from './xlsx.js';
+import { exportBook } from '../src/lib/exportBook.js';
 import { createTelegram } from './telegram.js';
 import { mountEntryUnderstand, mountUnderstand } from './understand.js';
 import { createWorkerAccess } from './workerAccess.js';
@@ -468,6 +470,18 @@ app.get('/api/export.csv', (req, res) => {
     'Cache-Control': 'no-store',
   });
   res.send(`\uFEFF${exportCsv(state, range, langOf(req))}`); // BOM so Excel reads Hindi correctly
+});
+
+// One Excel workbook with a tab per sheet (owner PIN): Orders, Production, Stock, Sales, …
+app.get('/api/export.xlsx', requireOwner, (req, res) => {
+  const range = rangeOf(req, 'month');
+  const file = workbook(exportBook(state, range, langOf(req)));
+  res.set({
+    'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'Content-Disposition': `attachment; filename="kaamtrack-${range}.xlsx"`,
+    'Cache-Control': 'no-store',
+  });
+  res.send(file);
 });
 
 app.use('/api', (req, res) => res.status(404).json({ ok: false, error: 'not found' }));
