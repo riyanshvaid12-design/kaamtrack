@@ -201,7 +201,6 @@ export default function EveningSummary() {
         ))}
       </ul>
       <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-4 py-3">
-        <TelegramButton lang={lang} />
         <button type="button" onClick={() => toggle(s.speech)} className={`${ui.btnSecondary} h-10 px-4 text-sm`}>
           {speaking ? C.stop : C.listen}
         </button>
