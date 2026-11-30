@@ -734,6 +734,13 @@ export function useReportSession() {
       if (autoWait) setAutoUntil(Date.now() + AUTO_SAVE_MS);
       let text;
       try {
+        // No "हाँ/नहीं" question any more: a clear entry is approved by itself. The worker only has
+        // the 3-second "Undo" bar on screen (AutoSaveBar); the mic stays closed meanwhile.
+        if (autoWait) {
+          setPhase('heard');
+          await new Promise((r) => setTimeout(r, AUTO_SAVE_MS));
+          text = '';
+        } else
         text = await listen({
           lang: LOCALES[lang],
           cloud: cloudAuth(),

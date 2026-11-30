@@ -261,7 +261,7 @@ test('by voice, a clear entry says it is saving (no हाँ needed); by keypad
   const s = useReportSession();
   spoken.length = 0;
   s.handleTyped('42 बुनाई 20 पीस', { voice: true });
-  assert.match(plain(spoken.at(-1)), /सेव कर रहा हूं|सेव कर रहा हूँ/);
+  assert.match(plain(spoken.at(-1)), /लिख रहा हूं|लिख रहा हूँ/);
   assert.equal(s.pending?.auto ?? true, true);
   const c = chat();
   assert.match(c.say('42 बुनाई 20 पीस'), /हाँ बोलिए/);

@@ -15,7 +15,7 @@ export const VOICE = {
     flaggedSaved: 'मालिक को जाँच के लिए दिखा दिया है।',
     todaySoFar: (n) => `आज कुल ${n} पीस।`,
     undoReason: 'ग़लत एंट्री',
-    autoSave: 'सेव कर रहा हूँ — ग़लत हो तो “नहीं” बोलिए।',
+    autoSave: 'लिख रहा हूँ।',
   },
   en: {
     ack: (parts) => `Got it, ${parts.join(', ')}.`,
@@ -29,6 +29,6 @@ export const VOICE = {
     flaggedSaved: 'The owner will take a look.',
     todaySoFar: (n) => `${n} pieces today.`,
     undoReason: 'Wrong entry',
-    autoSave: 'Saving — say “no” if it is wrong.',
+    autoSave: 'Saving it.',
   },
 };
