@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '../../lib/store.jsx';
 import { localName } from '../../lib/i18n.js';
-import { briefing, materialAlerts } from '../../lib/business.js';
+import { briefing, materialAlerts, readyStock } from '../../lib/business.js';
 import { stageBalances, workEvents } from '../../lib/validate.js';
 import { inPreset, disputeNotes, bottleneckNotes } from '../../lib/sheets.js';
 import { dashStrings } from '../../lib/i18nDashboard.js';
@@ -62,8 +62,16 @@ function Card({ title, desc, right, children, className = '' }) {
   );
 }
 
+const safeStock = (state) => {
+  try {
+    return readyStock(state);
+  } catch {
+    return [];
+  }
+};
+
 /** One product's stages as a left-to-right chain of boxes. */
-function Pipeline({ product, ledger, lang, D }) {
+function Pipeline({ product, ledger, lang, D, inStock = null }) {
   const rows = stageBalances(ledger, product);
   const cells = rows.map((r, i) => ({
     id: r.stage.id,
@@ -119,7 +127,14 @@ function Pipeline({ product, ledger, lang, D }) {
           <div className="min-w-0 flex-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1.5">
             <p className="text-[11px] font-semibold text-emerald-800">{D.finished}</p>
             <p className="text-lg font-semibold tabular-nums leading-tight text-emerald-700">{n.format(finished)}</p>
-            <IconCheck className="size-3.5 text-emerald-500" />
+            {inStock != null ? (
+              // Finished pieces sit in the godown until sold: the real stock you can sell now.
+              <p className="mt-0.5 text-[10px] font-semibold text-emerald-800" title={D.inGodownHint}>
+                {D.inGodown}: <span className="tabular-nums">{n.format(inStock)}</span>
+              </p>
+            ) : (
+              <IconCheck className="size-3.5 text-emerald-500" />
+            )}
           </div>
         </div>
       </div>
@@ -270,6 +285,7 @@ export default function DashboardOverview() {
   const D = dashStrings(lang);
   const now = useNow();
   const b = briefing(state, 'today', lang);
+  const stockById = new Map(safeStock(state).map((r) => [r.productId, r.ready]));
 
   // Wages earned today: good pieces × that stage's rate (same rule as the workers sheet).
   const stageByKey = new Map(state.products.flatMap((p) => p.stages.map((s) => [`${p.id}/${s.id}`, s])));
@@ -314,7 +330,7 @@ export default function DashboardOverview() {
             <Card title={D.pipeTitle} desc={D.pipeDesc}>
               <div className="divide-y divide-slate-100">
                 {products.map((p) => (
-                  <Pipeline key={p.id} product={p} ledger={state.ledger} lang={lang} D={D} />
+                  <Pipeline key={p.id} product={p} ledger={state.ledger} lang={lang} D={D} inStock={stockById.get(p.id) ?? null} />
                 ))}
               </div>
             </Card>

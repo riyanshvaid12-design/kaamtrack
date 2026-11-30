@@ -68,7 +68,7 @@ export const IS_IOS =
     (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1));
 const IOS_START_DELAY_MS = 350; // let the spoken prompt / beep release the audio first
 const SPEECH_GRACE_MS = 4000; // once speech is detected, wait this long for words to arrive
-const CLOUD_SILENCE_MS = 3000; // AI voice: pause that ends a recording
+const CLOUD_SILENCE_MS = 2200; // AI voice: shortest pause that ends a recording (the worker screen uses 2.5 s)
 const MAX_RESTARTS = IS_IOS ? 20 : 8; // Safari ends a session after nearly every phrase
 
 /**

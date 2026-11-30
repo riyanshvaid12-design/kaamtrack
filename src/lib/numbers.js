@@ -51,6 +51,8 @@ const EN_UNITS = {
 
 const MULTIPLIERS = {
   'सौ': 100, sau: 100, hundred: 100,
+  // speech-to-text often writes "सौ" as "सो" / "सौं"
+  'सो': 100, 'सौं': 100, 'सों': 100, sou: 100,
   'हजार': 1000, hazar: 1000, hazaar: 1000, hajar: 1000, thousand: 1000,
   'हंड्रेड': 100, 'थाउजेंड': 1000,
   'लाख': 100000, lakh: 100000, lac: 100000, lakhs: 100000,
