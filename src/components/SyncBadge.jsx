@@ -18,7 +18,7 @@ export default function SyncBadge() {
     <div className="flex items-center gap-2">
       <span className={`${ui.pill} ring-1 ${look.pill}`} role="status" aria-live="polite" title={label}>
         <span className={`size-2 rounded-full ${look.dot} ${status === 'live' ? 'animate-pulse' : ''}`} />
-        <span className="hidden max-w-56 truncate sm:inline">{label}</span>
+        <span className="hidden max-w-56 truncate whitespace-nowrap 2xl:inline">{label}</span>
       </span>
       {refused.length > 0 && (
         <button

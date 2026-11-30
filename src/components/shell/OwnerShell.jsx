@@ -10,7 +10,6 @@ import { pageFor } from './nav.js';
 import { ui } from '../ui/tokens.js';
 import SyncBadge from '../SyncBadge.jsx';
 import OwnerAssistant from '../owner/OwnerAssistant.jsx';
-import PhoneQrButton from '../owner/PhoneQr.jsx';
 
 /** Owner ERP shell: collapsible sidebar + slim top bar + full-width content. */
 export default function OwnerShell() {
@@ -52,7 +51,7 @@ export default function OwnerShell() {
             {drawer ? <IconX className="size-5" /> : <IconMenu className="size-5" />}
           </button>
 
-          <nav aria-label="breadcrumb" className="hidden min-w-0 items-center gap-1.5 text-[13px] md:flex md:w-1/4 xl:w-1/3">
+          <nav aria-label="breadcrumb" className="hidden min-w-0 flex-1 items-center gap-1.5 text-[13px] md:flex">
             <span className="truncate text-slate-500">{state.business.name || 'KaamTrack'}</span>
             <IconChevron className="size-3 shrink-0 text-slate-300" />
             <span className="shrink-0 text-slate-500">{page.section}</span>
@@ -60,13 +59,12 @@ export default function OwnerShell() {
             <span className="truncate font-medium text-slate-900">{page.label}</span>
           </nav>
 
-          <div className="flex flex-1 justify-center">
+          <div className="flex min-w-0 flex-1 justify-center md:max-w-md">
             <GlobalSearch />
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 md:w-1/4 md:justify-end xl:w-1/3">
+          <div className="flex shrink-0 items-center justify-end gap-2 md:flex-1">
             <SyncBadge />
-            <PhoneQrButton />
             <LangToggle />
             <Link
               to="/"
@@ -74,7 +72,7 @@ export default function OwnerShell() {
               className="hidden h-8 items-center gap-1.5 rounded-md border border-slate-200 px-2.5 text-[13px] font-medium text-slate-600 hover:bg-slate-50 sm:inline-flex"
             >
               <IconSwitch className="size-3.5" />
-              <span className="hidden xl:inline">{t.switchRole}</span>
+              <span className="hidden whitespace-nowrap 2xl:inline">{t.switchRole}</span>
             </Link>
           </div>
         </header>
