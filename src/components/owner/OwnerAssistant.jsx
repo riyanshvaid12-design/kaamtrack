@@ -11,6 +11,7 @@ import { DEFAULT_PIN, ownerPin } from '../../lib/sync.js';
 import { purchaseAnswer, purchaseRow, purchaseSpeech, purchaseTurn } from '../../lib/voicePurchase.js';
 import { approvalReply, pendingWorkers, stagesText } from '../../lib/workerJoin.js';
 import { taskAnswer, taskTurn } from '../../lib/voiceTask.js';
+import { isOwnerSale, saleRow, saleTurn } from '../../lib/ownerSale.js';
 import { joinUi } from '../../lib/i18nJoin.js';
 import { localName } from '../../lib/i18n.js';
 import { IconMic, IconX } from '../icons.jsx';
@@ -198,6 +199,20 @@ export default function OwnerAssistant() {
     return { text: r.say, lang: flowLang };
   }
 
+  // A sale the owner made: "Sharma ko 10 saree design 7 bech di, rate 850" → read back → "हाँ"
+  // (src/lib/ownerSale.js). Saves the same row as the Sales sheet; never more than is ready.
+  const saleFlow = useRef(null);
+  function saleStep(question) {
+    if (orderFlow.current || purchaseFlow.current || taskFlow.current) return null;
+    const st = getLatest();
+    const flowLang = saleFlow.current?.lang ?? detectLang(question, lang);
+    const r = saleTurn(saleFlow.current, question, st, { lang: flowLang });
+    if (!r) return null;
+    if (r.save) addRow('sales', saleRow(r.save));
+    saleFlow.current = r.flow;
+    return { text: r.say, lang: flowLang };
+  }
+
   // A task for a worker: "रमेश, शर्मा ऑर्डर की 200 कुर्ते की कटाई आज करो" → read back → "हाँ" (src/lib/voiceTask.js).
   const taskFlow = useRef(null);
   function taskStep(question) {
@@ -260,6 +275,15 @@ export default function OwnerAssistant() {
   async function respond(question, alive) {
     add({ from: 'me', text: question });
     setPhase('thinking');
+    // A sale ("…bech di") is handled first and by the rules alone: instant, and never read as a new order.
+    const sale = saleFlow.current || isOwnerSale(question) ? saleStep(question) : null;
+    if (sale) {
+      add({ from: 'bot', text: sale.text });
+      if (!alive()) return true;
+      setPhase('speaking');
+      await speak(toSpeech(sale.text, sale.lang), LOCALES[sale.lang]);
+      return false;
+    }
     // With Groq on, let the AI read an order said in everyday words ("Sharma ji ko 500 saree chahiye").
     // Speed: the order-understanding call and the AI answer for a plain question run at the SAME
     // time (each ~0.5 s), instead of one after the other. An unused answer is simply dropped.
@@ -388,6 +412,7 @@ export default function OwnerAssistant() {
     orderFlow.current = null;
     purchaseFlow.current = null;
     taskFlow.current = null;
+    saleFlow.current = null;
     approvalFocus.current = null;
     setOpen(false);
   };

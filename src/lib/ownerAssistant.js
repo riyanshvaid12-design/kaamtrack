@@ -78,6 +78,7 @@ const WORKER_NUMBER_WORDS = phrases(['worker', 'वर्कर', 'कारी�
 const HINGLISH = new Set(phrases([
   'kya', 'kitna', 'kitne', 'kitni', 'hai', 'hain', 'hua', 'hui', 'hue', 'aaj', 'kal', 'ka', 'ki', 'ke', 'mein', 'kaun', 'kis', 'kisne', 'batao', 'bata', 'bataiye',
   'kaisa', 'kab', 'abhi', 'sabse', 'zyada', 'jyada', 'kaam', 'maal', 'bika', 'biki', 'gaya', 'gaye', 'tak', 'aur', 'nahi', 'haan', 'karo', 'kahan', 'kidhar', 'wala', 'wale', 'hum', 'mera', 'hamara', 'apna', 'chal', 'raha',
+  'ko', 'se', 'diye', 'diya', 'di', 'bech', 'bechi', 'beche', 'becha', 'bik', 'bike', 'liya', 'liye', 'aaya', 'aaye', 'bhav', 'chahiye', 'tareekh', 'tarikh', 'wapas',
 ]));
 
 // ---------------------------------------------------------------- time ranges
