@@ -1,0 +1,27 @@
+# Start KaamTrack with one command:   docker compose up
+# Then open http://localhost:3000  (phone with mic: https://<this-computer's-IP>:3443)
+# No API keys, no .env file, no accounts needed. (Optional: put GROQ_API_KEY in a .env file next to
+# this one to let the owner voice assistant use AI for questions its rules don't understand.)
+services:
+  kaamtrack:
+    build: .
+    image: kaamtrack:latest
+    container_name: kaamtrack
+    ports:
+      - "3000:3000"   # app + API (http)
+      - "3443:3443"   # https, so phones are allowed to use the microphone
+    environment:
+      # Optional: your computer's Wi-Fi IP, so the startup log prints the right phone address
+      # and the https certificate names it. Example:  LAN_IP=192.168.1.23 docker compose up
+      LAN_IP: ${LAN_IP:-}
+      # "Today" in reports and the owner briefing uses this time zone (Docker defaults to UTC otherwise).
+      TZ: ${TZ:-Asia/Kolkata}
+      # Optional AI for the owner voice assistant (empty = off, rules only). Read from .env or your shell.
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+    volumes:
+      - kaamtrack-data:/app/data   # ledger + setup survive restarts and rebuilds
+    restart: unless-stopped
+
+volumes:
+  kaamtrack-data:

@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+@theme {
+  /* Inter if installed, then the system UI font; Devanagari falls back to the OS font. */
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Devanagari",
+    "Nirmala UI", sans-serif;
+
+  /* KaamTrack palette, taken from Indian textile dyes.
+     neel  = indigo dye (owner, primary actions)   mor  = peacock teal (worker)
+     kesar = saffron/marigold (highlights)         rani = rani-pink maroon (accents) */
+  --color-neel-50: #eef1fb; --color-neel-100: #dde3f6; --color-neel-200: #bcc7ee; --color-neel-300: #93a4e1;
+  --color-neel-400: #6a7fd0; --color-neel-500: #4a5fbd; --color-neel-600: #36479f; --color-neel-700: #2c3a82;
+  --color-neel-800: #25306a; --color-neel-900: #1e2754; --color-neel-950: #131837;
+
+  --color-mor-50: #ecfbf8; --color-mor-100: #cff4ec; --color-mor-200: #a1e8da; --color-mor-300: #67d3c1;
+  --color-mor-400: #33b8a5; --color-mor-500: #179c8b; --color-mor-600: #0f7d72; --color-mor-700: #10645c;
+  --color-mor-800: #12504b; --color-mor-900: #13423f; --color-mor-950: #052826;
+
+  --color-kesar-50: #fff8ec; --color-kesar-100: #ffeccb; --color-kesar-200: #ffd692; --color-kesar-300: #ffbb57;
+  --color-kesar-400: #fea02c; --color-kesar-500: #f37f12; --color-kesar-600: #d7600b; --color-kesar-700: #b2450d;
+  --color-kesar-800: #903612; --color-kesar-900: #762e12; --color-kesar-950: #441505;
+
+  --color-rani-50: #fdf2f5; --color-rani-100: #fbe6ec; --color-rani-200: #f7ccdb; --color-rani-300: #f0a3bd;
+  --color-rani-400: #e56f97; --color-rani-500: #d64576; --color-rani-600: #bd2b5c; --color-rani-700: #9f1f4b;
+  --color-rani-800: #851d42; --color-rani-900: #711c3c; --color-rani-950: #400a1e;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv11", "ss01";
+}
+
+/* Hide number-input spinners inside data tables; they fight the compact row height. */
+.cell-input::-webkit-outer-spin-button,
+.cell-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.cell-input[type="number"] {
+  -moz-appearance: textfield;
+}

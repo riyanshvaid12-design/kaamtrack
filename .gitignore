@@ -1,0 +1,30 @@
+# dependencies and build output
+node_modules/
+dist/
+
+# runtime data: the ledger, setup, and the https PRIVATE KEY (data/tls.json) — never commit
+data/
+
+# local env / editor / OS files
+.env
+.env.*
+!.env.example
+*.local
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# never commit: https certs/keys, archives, local tunnel state, downloads
+archive/
+certs/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+tools/.known_hosts
+*.crdownload
+*.exe

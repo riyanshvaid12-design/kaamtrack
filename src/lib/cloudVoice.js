@@ -1,0 +1,269 @@
+// "AI voice": record a short clip on the phone and let the server's Groq Whisper write it down.
+//
+// Used by voice.js listen() only when the server says it can (GET /api/voice/status → whisper:true,
+// i.e. GROQ_API_KEY is set there). Otherwise, or after any error, listen() uses the browser's own
+// speech recognition exactly as before. The text goes into the same parser and read-back.
+//
+// Silence is detected on the phone (Web Audio level meter): recording starts with the mic, ends
+// ~silenceMs after the worker stops talking, at the "Done" button, or at maxMs.
+import { useSyncExternalStore } from 'react';
+
+const hasWindow = typeof window !== 'undefined';
+const AudioCtx = hasWindow ? window.AudioContext || window.webkitAudioContext : null;
+const Recorder = hasWindow ? window.MediaRecorder : null;
+
+export const recorderSupported = Boolean(
+  AudioCtx && Recorder && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia,
+);
+
+// ---------- does the server have Whisper? ----------
+const STATUS_TTL_MS = 5 * 60 * 1000;
+const DOWN_MS = 2 * 60 * 1000; // after an error, use the browser's recogniser for a while
+let status = { whisper: false, checkedAt: 0, downUntil: 0, deniedFor: new Set() };
+let statusPromise = null;
+const subs = new Set();
+const emit = () => subs.forEach((fn) => fn());
+let snapshot = false;
+function recompute() {
+  const next = recorderSupported && status.whisper && Date.now() >= status.downUntil;
+  if (next !== snapshot) {
+    snapshot = next;
+    emit();
+  }
+}
+
+/** Ask the server once in a while. Never throws; resolves true when AI voice can be used. */
+export function refreshCloudStatus(force = false) {
+  if (!recorderSupported || typeof fetch !== 'function') return Promise.resolve(false);
+  if (!force && Date.now() - status.checkedAt < STATUS_TTL_MS) return Promise.resolve(cloudReady());
+  if (statusPromise) return statusPromise;
+  statusPromise = fetch('/api/voice/status', { cache: 'no-store', signal: AbortSignal.timeout?.(2500) })
+    .then((r) => r.json())
+    .then((b) => {
+      status.whisper = Boolean(b?.whisper);
+    })
+    .catch(() => {
+      status.whisper = false;
+    })
+    .then(() => {
+      status.checkedAt = Date.now();
+      statusPromise = null;
+      recompute();
+      return cloudReady();
+    });
+  return statusPromise;
+}
+
+/** Synchronous: may this listen() use Whisper right now? */
+export function cloudReady(authKey) {
+  return recorderSupported && status.whisper && Date.now() >= status.downUntil && !(authKey && status.deniedFor.has(authKey));
+}
+
+/** Whisper failed: fall back to the browser for a couple of minutes (or for good, for a refused user). */
+export function markCloudDown(code, authKey) {
+  if (code === 'not-allowed' && authKey) status.deniedFor.add(authKey);
+  else if (code === 'no-key') status.whisper = false;
+  else status.downUntil = Date.now() + DOWN_MS;
+  recompute();
+  setTimeout(recompute, DOWN_MS + 50);
+}
+
+/** React: true while AI voice is in use (for the small "AI voice" badge). */
+export function useAiVoice() {
+  return useSyncExternalStore(
+    (fn) => {
+      subs.add(fn);
+      refreshCloudStatus();
+      return () => subs.delete(fn);
+    },
+    () => snapshot,
+    () => false,
+  );
+}
+
+// ---------- the level meter (needs a running AudioContext; iOS starts one only on a tap) ----------
+let ctx = null;
+function audioContext() {
+  if (!AudioCtx) return null;
+  if (!ctx) {
+    try {
+      ctx = new AudioCtx();
+    } catch {
+      return null;
+    }
+  }
+  return ctx;
+}
+// Any tap on the page wakes the AudioContext, so the hands-free loop can use it later.
+if (recorderSupported) {
+  const wake = () => {
+    const c = audioContext();
+    if (c && c.state !== 'running') c.resume?.().catch(() => {});
+  };
+  for (const ev of ['touchend', 'click', 'keydown']) window.addEventListener(ev, wake, { capture: true, passive: true });
+}
+async function runningContext() {
+  const c = audioContext();
+  if (!c) return null;
+  if (c.state === 'running') return c;
+  try {
+    await Promise.race([c.resume(), new Promise((r) => setTimeout(r, 300))]);
+  } catch {
+    /* not allowed without a tap */
+  }
+  return c.state === 'running' ? c : null;
+}
+
+function pickMime() {
+  const options = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg'];
+  for (const m of options) {
+    try {
+      if (Recorder.isTypeSupported?.(m)) return m;
+    } catch {
+      /* ignore */
+    }
+  }
+  return '';
+}
+
+/**
+ * Decide, frame by frame, whether someone is talking. Pure (tested in Node).
+ * Feed it the level (RMS, 0–1) every ~100 ms; it adapts to the room's background noise.
+ */
+export function createSpeechDetector({ minLevel = 0.006, ratio = 2.2, startFrames = 2 } = {}) {
+  let floor = null; // background noise estimate
+  let loudRun = 0;
+  let peak = 0;
+  return {
+    /** → true while this frame counts as speech. */
+    push(level) {
+      floor = floor == null ? level : level < floor ? level : floor * 0.995 + level * 0.005;
+      const threshold = Math.max(minLevel, floor * ratio);
+      peak = Math.max(peak, level / Math.max(threshold, 1e-6));
+      loudRun = level > threshold ? loudRun + 1 : 0;
+      return loudRun >= startFrames || (loudRun > 0 && this.started);
+    },
+    started: false,
+    /** Something louder than the room was heard at some point (a quiet speaker). */
+    get maybeSpoke() {
+      return peak >= 0.75;
+    },
+  };
+}
+
+/**
+ * Record one clip. Returns { promise, finish(), cancel() }.
+ * promise → { blob, mime, spoke } | null (cancelled) | { unavailable: true } (use the browser instead).
+ * Rejects with { code: 'denied'|'no-mic'|'mic-error' } on a microphone problem.
+ */
+export function recordClip({ silenceMs = 2500, startTimeoutMs = 10000, maxMs = 30000, startDelayMs = 0 } = {}) {
+  let finishNow = () => {};
+  let cancelNow = () => {};
+  let early = null; // finish/cancel pressed before the mic was open
+  const promise = (async () => {
+    const c = await runningContext();
+    if (!c) return { unavailable: true };
+    if (startDelayMs) await new Promise((r) => setTimeout(r, startDelayMs));
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (e) {
+      const code = e?.name === 'NotAllowedError' || e?.name === 'SecurityError' ? 'denied' : e?.name === 'NotFoundError' ? 'no-mic' : 'mic-error';
+      throw Object.assign(new Error(code), { code });
+    }
+    if (early === 'cancel') {
+      stream.getTracks().forEach((t) => t.stop());
+      return null;
+    }
+    const mime = pickMime();
+    let rec;
+    try {
+      rec = mime ? new Recorder(stream, { mimeType: mime }) : new Recorder(stream);
+    } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      return { unavailable: true };
+    }
+    const source = c.createMediaStreamSource(stream);
+    const analyser = c.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+    const buf = new Float32Array(analyser.fftSize);
+    const chunks = [];
+    rec.ondataavailable = (e) => e.data?.size && chunks.push(e.data);
+
+    return await new Promise((resolve) => {
+      const detector = createSpeechDetector();
+      const t0 = Date.now();
+      let lastSpeech = 0;
+      let outcome = 'stop'; // 'stop' | 'cancel'
+      let ended = false;
+      const close = (how) => {
+        if (ended) return;
+        ended = true;
+        outcome = how;
+        clearInterval(tick);
+        try {
+          source.disconnect();
+        } catch {
+          /* ignore */
+        }
+        if (rec.state !== 'inactive') rec.stop();
+        else rec.onstop();
+      };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop()); // release the mic so the speaker is loud again (iOS)
+        if (outcome === 'cancel') return resolve(null);
+        const type = rec.mimeType || mime || 'audio/webm';
+        resolve({ blob: new Blob(chunks, { type }), mime: type, spoke: detector.started || detector.maybeSpoke, ms: Date.now() - t0 });
+      };
+      const tick = setInterval(() => {
+        analyser.getFloatTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+        const now = Date.now();
+        if (detector.push(Math.sqrt(sum / buf.length))) {
+          detector.started = true;
+          lastSpeech = now;
+        }
+        if (now - t0 >= maxMs) close('stop');
+        else if (detector.started && now - lastSpeech >= silenceMs) close('stop');
+        else if (!detector.started && now - t0 >= startTimeoutMs) close('stop');
+      }, 100);
+      finishNow = () => close('stop');
+      cancelNow = () => close('cancel');
+      rec.start(250);
+      if (early === 'finish') close('stop');
+    });
+  })();
+  return { promise, finish: () => ((early = early ?? 'finish'), finishNow()), cancel: () => ((early = 'cancel'), cancelNow()) };
+}
+
+/**
+ * Send a clip to the server. Resolves the text ('' = nothing understandable),
+ * or rejects with { code } so the caller can fall back to the browser.
+ */
+export async function transcribeClip(blob, mime, { lang = 'hi', headers = {}, timeoutMs = 8000 } = {}) {
+  const res = await fetch(`/api/voice/transcribe?lang=${lang === 'en' ? 'en' : 'hi'}`, {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'Content-Type': mime || 'application/octet-stream', ...headers },
+    body: blob,
+    signal: AbortSignal.timeout?.(timeoutMs),
+  });
+  let body = null;
+  try {
+    body = await res.json();
+  } catch {
+    /* not JSON */
+  }
+  if (body?.ok && typeof body.text === 'string') return body.text;
+  throw Object.assign(new Error('cloud-failed'), { code: body?.code ?? (res.status === 403 ? 'not-allowed' : 'error') });
+}
+
+/** listen({ cloud }) for a worker's phone: only approved workers may use AI voice. */
+export function workerCloud(worker, token) {
+  if (!worker || worker.id == null || worker.status === 'pending' || worker.status === 'rejected') return undefined;
+  return { key: `worker:${worker.id}`, headers: { 'X-Worker-Id': String(worker.id), 'X-Worker-Token': token ?? '' } };
+}
+/** listen({ cloud }) for the owner's device (the owner PIN). */
+export const ownerCloud = (pin) => ({ key: 'owner', headers: { 'X-Owner-Pin': String(pin ?? '') } });

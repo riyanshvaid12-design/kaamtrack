@@ -1,0 +1,21 @@
+{
+  "name": "KaamTrack — आवाज़ से उत्पादन ट्रैकर",
+  "short_name": "KaamTrack",
+  "description": "Voice-first production tracker for small piece-rate factories. Workers speak, the owner's sheets update live.",
+  "lang": "hi",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f8fafc",
+  "theme_color": "#1e2754",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "कारीगर — काम बोलें", "short_name": "Worker", "url": "/worker" },
+    { "name": "मालिक — डैशबोर्ड", "short_name": "Owner", "url": "/owner" }
+  ]
+}

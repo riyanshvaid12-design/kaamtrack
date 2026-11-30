@@ -1,0 +1,12 @@
+node_modules
+dist
+data
+.git
+*.local
+*.log
+AUDIT.md
+Dockerfile
+docker-compose.yml
+.dockerignore
+.env
+.env.*

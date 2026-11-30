@@ -1,0 +1,324 @@
+// Speech in and out via the browser's free Web Speech API (no keys, no services).
+//
+// Recognition is deliberately defensive, because Chrome's engine is moody:
+//  - mic permission is requested explicitly first (getUserMedia), so denial is detected clearly;
+//  - continuous + interim results, so words appear on screen while the worker speaks;
+//  - Chrome ends sessions on its own (silence, mobile limits) → we auto-restart while still listening;
+//  - "already started" (InvalidStateError) is ignored instead of crashing;
+//  - we finish after ~2.5 s of silence, on the "Done" button, or at a hard time limit;
+//  - every event/error is published to a small diagnostics store shown on screen.
+import { useSyncExternalStore } from 'react';
+import { cloudReady, markCloudDown, recordClip, refreshCloudStatus, transcribeClip } from './cloudVoice.js';
+
+const hasWindow = typeof window !== 'undefined';
+const Recognition = hasWindow ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+
+export const recognitionSupported = Boolean(Recognition);
+export const synthesisSupported = hasWindow && 'speechSynthesis' in window;
+export const supported = recognitionSupported;
+export const LOCALES = { hi: 'hi-IN', en: 'en-IN' };
+
+// ---------- diagnostics (rendered as a tiny status line) ----------
+let diag = { state: 'idle', lastEvent: '—', lastError: null, lastErrorAt: null, restarts: 0 };
+const diagSubs = new Set();
+function setDiag(patch) {
+  diag = { ...diag, ...patch };
+  diagSubs.forEach((fn) => fn());
+}
+const subscribeDiag = (fn) => (diagSubs.add(fn), () => diagSubs.delete(fn));
+export const useVoiceDiag = () => useSyncExternalStore(subscribeDiag, () => diag, () => diag);
+
+const fail = (code, detail) => {
+  setDiag({ state: 'error', lastError: detail ? `${code} (${detail})` : code, lastErrorAt: Date.now() });
+  return Object.assign(new Error(code), { code });
+};
+
+// ---------- permission ----------
+let micGranted = false;
+
+/**
+ * Ask for the microphone up front so a denial shows a clear message instead of silence.
+ * Resolves { ok: true } or { ok: false, code: 'unsupported'|'insecure'|'denied'|'no-mic'|'mic-error' }.
+ */
+export async function ensureMicPermission() {
+  if (!Recognition) return { ok: false, code: fail('unsupported').code };
+  if (hasWindow && window.isSecureContext === false) return { ok: false, code: fail('insecure').code };
+  if (micGranted || !navigator.mediaDevices?.getUserMedia) return { ok: true };
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((track) => track.stop()); // release it; recognition opens its own
+    micGranted = true;
+    setDiag({ lastEvent: 'mic-granted' });
+    return { ok: true };
+  } catch (e) {
+    const code =
+      e.name === 'NotAllowedError' || e.name === 'SecurityError' ? 'denied' : e.name === 'NotFoundError' ? 'no-mic' : 'mic-error';
+    return { ok: false, code: fail(code, e.name).code };
+  }
+}
+
+// ---------- listen ----------
+let active = null; // { finish(), cancel() } of the running session
+
+// iPhone/iPad (every iOS browser is Safari's engine underneath; iPadOS reports itself as a Mac).
+export const IS_IOS =
+  hasWindow &&
+  typeof navigator !== 'undefined' &&
+  (/iP(hone|ad|od)/.test(navigator.userAgent || '') ||
+    (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1));
+const IOS_START_DELAY_MS = 350; // let the spoken prompt / beep release the audio first
+const SPEECH_GRACE_MS = 4000; // once speech is detected, wait this long for words to arrive
+const MAX_RESTARTS = IS_IOS ? 20 : 8; // Safari ends a session after nearly every phrase
+
+/**
+ * Join the engine's result list into one string. Chrome gives separate pieces ("5", "piece");
+ * iOS Safari often repeats the whole sentence so far in each new result ("5", "5 piece"),
+ * which would otherwise double the words and confuse the parser.
+ */
+export function joinResults(results, ios = IS_IOS) {
+  let s = '';
+  for (let i = 0; i < results.length; i++) {
+    const t = String(results[i]?.[0]?.transcript ?? '').trim();
+    if (!t) continue;
+    if (ios && s) {
+      const a = s.toLowerCase();
+      const b = t.toLowerCase();
+      if (b.startsWith(a)) {
+        s = t; // new result already contains everything so far
+        continue;
+      }
+      if (a.endsWith(b)) continue; // exact repeat of the tail
+    }
+    s = s ? `${s} ${t}` : t;
+  }
+  return s;
+}
+
+/**
+ * The browser's own recogniser. Listen until the worker stops talking. Resolves with the transcript ('' if nothing was heard,
+ * null if cancelled). Rejects with { code } on hard errors (denied, no mic, network…).
+ */
+function listenBrowser({ lang = LOCALES.hi, silenceMs = 2500, startTimeoutMs = 10000, maxMs = 30000, onInterim } = {}) {
+  if (!Recognition) return Promise.reject(fail('unsupported'));
+  active?.cancel();
+
+  return new Promise((resolve, reject) => {
+    let rec = null; // current engine instance (a fresh one per restart: iOS won't reliably restart an old one)
+
+    let committed = ''; // text from earlier sessions (before an auto-restart)
+    let current = ''; // text of the running session
+    let done = false;
+    let restarts = 0;
+    let networkErrors = 0;
+    let silenceTimer = null;
+    const text = () => `${committed} ${current}`.replace(/\s+/g, ' ').trim();
+    const session = { finish: () => end(text()), cancel: () => end(null) };
+
+    const end = (outcome) => {
+      if (done) return;
+      done = true;
+      clearTimeout(silenceTimer);
+      clearTimeout(maxTimer);
+      if (active === session) active = null;
+      try {
+        rec?.abort();
+      } catch {
+        /* already stopped */
+      }
+      setListening(false);
+      if (outcome instanceof Error) reject(outcome);
+      else {
+        setDiag({ state: 'idle' });
+        resolve(outcome);
+      }
+    };
+    const arm = (ms) => {
+      clearTimeout(silenceTimer);
+      silenceTimer = setTimeout(() => end(text()), ms);
+    };
+
+    const create = () => {
+      const r = new Recognition();
+      r.lang = lang;
+      r.continuous = true;
+      r.interimResults = true;
+      r.maxAlternatives = 1;
+      const mine = () => r === rec && !done; // ignore late events from a replaced instance
+
+      r.onstart = () => mine() && setDiag({ state: 'listening', lastEvent: restarts ? 'restarted' : 'started' });
+      r.onspeechstart = () => {
+        if (!mine()) return;
+        setDiag({ lastEvent: 'speech' });
+        // The worker has started talking; Safari's words arrive late, so don't cut them off.
+        arm(Math.max(silenceMs, SPEECH_GRACE_MS));
+      };
+      r.onresult = (e) => {
+        if (!mine()) return;
+        current = joinResults(e.results);
+        onInterim?.(text());
+        setDiag({ lastEvent: e.results[e.results.length - 1]?.isFinal ? 'final' : 'interim' });
+        arm(silenceMs); // a pause shorter than this keeps the worker talking
+      };
+      r.onerror = (e) => {
+        if (!mine()) return;
+        setDiag({ lastError: e.error, lastErrorAt: Date.now() });
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          // iOS sometimes refuses an automatic restart (no tap); keep what was heard instead of "mic blocked".
+          if (restarts > 0 && micGranted) end(text());
+          else end(fail('denied', e.error));
+        } else if (e.error === 'audio-capture') end(fail('no-mic', e.error));
+        else if (e.error === 'language-not-supported') end(fail('language', lang));
+        else if (e.error === 'network' && ++networkErrors >= 2) end(fail('network'));
+        // 'no-speech' / 'aborted' / a single 'network' blip → onend restarts
+      };
+      r.onend = () => {
+        if (!mine()) return;
+        // The engine stopped by itself (Chrome on silence, Safari after each phrase) — keep the text, carry on.
+        committed = text();
+        current = '';
+        if (restarts >= MAX_RESTARTS) return end(text());
+        restarts += 1;
+        setDiag({ restarts: diag.restarts + 1, lastEvent: 'auto-restart' });
+        setTimeout(() => !done && start(), IS_IOS ? 80 : 200);
+      };
+      return r;
+    };
+
+    const start = () => {
+      if (done) return;
+      if (IS_IOS || !rec) rec = create();
+      try {
+        rec.start();
+        setListening(true);
+      } catch (e) {
+        if (e?.name !== 'InvalidStateError') end(fail('start-failed', e?.name)); // "already started" is harmless
+      }
+    };
+
+    const maxTimer = setTimeout(() => end(text()), maxMs);
+    active = session;
+    // Time allowed before the first word (iOS gets a little extra for its slower start).
+    arm(startTimeoutMs + (IS_IOS ? IOS_START_DELAY_MS : 0));
+    // On iOS, give the speaker/beep a moment to release the audio before opening the mic;
+    // otherwise Safari records at a very low level and the worker has to shout.
+    if (IS_IOS) setTimeout(start, IOS_START_DELAY_MS);
+    else start();
+  });
+}
+
+/**
+ * Listen until the speaker stops talking. Resolves with the transcript ('' if nothing was heard,
+ * null if cancelled). Rejects with { code } on hard errors (denied, no mic, network…).
+ *
+ * cloud: { headers, key } — who is speaking (owner PIN or a worker's phone token). With it, and when
+ * the server has Groq Whisper ("AI voice"), a clip is recorded and written down by Whisper; any
+ * problem (no key, network, timeout, refused) falls back to the browser's recogniser below.
+ */
+export async function listen(opts = {}) {
+  const { cloud, lang = LOCALES.hi, silenceMs = 2500, startTimeoutMs = 10000, maxMs = 30000, onInterim } = opts;
+  if (!cloud) return listenBrowser(opts);
+  await refreshCloudStatus(); // cached; a quick check at most every few minutes
+  if (!cloudReady(cloud.key)) return listenBrowser(opts);
+
+  active?.cancel();
+  const clip = recordClip({ silenceMs, startTimeoutMs: startTimeoutMs + (IS_IOS ? IOS_START_DELAY_MS : 0), maxMs, startDelayMs: IS_IOS ? IOS_START_DELAY_MS : 0 });
+  let cancelled = false;
+  const session = { finish: () => clip.finish(), cancel: () => ((cancelled = true), clip.cancel()) };
+  active = session;
+  setListening(true);
+  setDiag({ state: 'listening', lastEvent: 'ai-voice' });
+  let rec;
+  try {
+    rec = await clip.promise;
+  } catch (e) {
+    if (active === session) active = null;
+    setListening(false);
+    throw fail(e?.code ?? 'mic-error');
+  }
+  if (active === session) active = null;
+  setListening(false);
+  if (rec === null || cancelled) return null;
+  if (rec.unavailable) return listenBrowser(opts); // no audio meter here (iOS before a tap) → browser
+  setDiag({ state: 'idle', lastEvent: 'ai-recorded' });
+  if (!rec.spoke || rec.blob.size < 1000) return ''; // nobody spoke: same as the browser's silence
+
+  onInterim?.('…');
+  active = session; // stopAll() while Whisper is busy → resolve null, don't reopen the mic
+  try {
+    const text = await transcribeClip(rec.blob, rec.mime, { lang: lang.startsWith('en') ? 'en' : 'hi', headers: cloud.headers });
+    if (active === session) active = null;
+    if (cancelled) return null;
+    setDiag({ lastEvent: 'ai-text' });
+    if (text) onInterim?.(text);
+    return text;
+  } catch (e) {
+    // Whisper failed after the worker spoke: switch to the browser's recogniser and listen again.
+    setDiag({ lastError: `ai-voice ${e?.code ?? 'error'}`, lastErrorAt: Date.now() });
+    if (active === session) active = null;
+    markCloudDown(e?.code, cloud.key);
+    onInterim?.('');
+    if (cancelled) return null;
+    return listenBrowser(opts);
+  }
+}
+
+/** "Done" button: stop now and use what was heard. */
+export const finishListening = () => active?.finish();
+/** Abort listening; the pending listen() resolves with null. */
+export const stopListening = () => active?.cancel();
+
+// Global "is the mic open" flag for any component that wants it.
+let listening = false;
+const listenSubs = new Set();
+function setListening(v) {
+  if (listening === v) return;
+  listening = v;
+  listenSubs.forEach((fn) => fn());
+}
+export const useListening = () =>
+  useSyncExternalStore((fn) => (listenSubs.add(fn), () => listenSubs.delete(fn)), () => listening, () => false);
+
+// ---------- speak ----------
+let voices = [];
+function loadVoices() {
+  voices = window.speechSynthesis.getVoices();
+}
+if (synthesisSupported) {
+  loadVoices();
+  window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
+}
+function pickVoice(lang) {
+  const base = lang.split('-')[0];
+  return voices.find((v) => v.lang === lang) || voices.find((v) => v.lang.replace('_', '-').startsWith(base)) || null;
+}
+
+/** Speak text aloud. Resolves when finished (or immediately if unsupported). */
+export function speak(text, lang = LOCALES.hi) {
+  if (!synthesisSupported || !text) return Promise.resolve();
+  const synth = window.speechSynthesis;
+  synth.cancel();
+  return new Promise((resolve) => {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = lang;
+    const voice = pickVoice(lang);
+    if (voice) u.voice = voice;
+    u.rate = 0.95;
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guard);
+      resolve();
+    };
+    u.onend = done;
+    u.onerror = done;
+    const guard = setTimeout(done, 2500 + text.length * 120); // Chrome sometimes never fires onend
+    synth.speak(u);
+  });
+}
+
+/** Stop everything: listening and speaking. */
+export function stopAll() {
+  stopListening();
+  if (synthesisSupported) window.speechSynthesis.cancel();
+}
