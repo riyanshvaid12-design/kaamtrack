@@ -4,6 +4,7 @@
 // banner, reads it aloud, and opens WhatsApp with it typed in (a wa.me link — nothing is sent
 // automatically).
 import { disputes } from './validate.js';
+import { qualityAlerts } from './quality.js';
 import { materialAlerts, orderStatuses, purchaseOrderStatuses, readyStock, wageSheet } from './business.js';
 import { workEvents } from './validate.js';
 import { purchasesToCheck } from './voicePurchase.js';
@@ -63,6 +64,10 @@ export function eveningSummary(state, lang = 'hi', now = new Date()) {
         : 'No work was recorded today.',
     work.length ? 'ok' : 'warn',
   );
+
+  // Stuck lots and reject spikes (facts only)
+  const qa = safe(() => qualityAlerts(state, now, lang), []);
+  if (qa.length) add('quality', qa.map((x) => x.text).join(' '), 'warn');
 
   // Wages
   const wages = safe(() => wageSheet(state, 'today', lang, now).rows.reduce((n, r) => n + r.amount, 0), 0);

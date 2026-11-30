@@ -10,6 +10,7 @@
 import { findNumbers, normalizeDevanagari } from './numbers.js';
 import { REJECT_REASONS } from '../data/products.js';
 import { bottleneckOf, disputes, finishedCount, stageBalances, workEvents } from './validate.js';
+import { qualityReport, stuckLots } from './quality.js';
 
 // ---------------------------------------------------------------- text helpers
 const DEV_DIGITS = '०१२३४५६७८९';
@@ -493,8 +494,13 @@ function answerFor(c, state, lang, data) {
         .map((p) => ({ p, neck: bottleneckOf(state.ledger, p) }))
         .filter((x) => x.neck)
         .sort((a, b) => b.neck.waiting - a.neck.waiting);
-      if (!necks.length) return hi ? 'कहीं भी माल अटका नहीं है, सब ठीक चल रहा है।' : 'Nothing is stuck right now. Work is flowing.';
-      return necks
+      const stuck = stuckLots(state, new Date(), { lang });
+      const stuckText = stuck
+        .slice(0, 3)
+        .map((l) => (hi ? `${l.product} के ${N(l.waiting)} पीस ${l.stage} पर ${N(l.days)} दिन से अटके हैं।` : `${N(l.waiting)} pieces of ${l.product} have been stuck at ${l.stage} for ${N(l.days)} days.`))
+        .join(' ');
+      if (!necks.length) return stuckText || (hi ? 'कहीं भी माल अटका नहीं है, सब ठीक चल रहा है।' : 'Nothing is stuck right now. Work is flowing.');
+      return (stuckText ? `${stuckText} ` : '') + necks
         .map(({ p, neck }) => (hi ? `${L(p)} में सबसे ज़्यादा माल ${L(neck.stage)} पर रुका है, ${pieces(neck.waiting)}।` : `${L(p)}: most work is waiting at ${L(neck.stage)}, ${pieces(neck.waiting)}.`))
         .join(' ');
     }
@@ -668,7 +674,14 @@ function answerFor(c, state, lang, data) {
         reasons.set(label, (reasons.get(label) ?? 0) + num(e.rejected));
       }
       const top = [...reasons].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([r, n]) => `${r} ${N(n)}`);
-      return hi ? `${R(range)} ${pieces(total)} ख़राब हुए। वजह: ${top.join(', ')}।` : `${cap(R(range))}, ${pieces(total)} were rejected. Reasons: ${top.join(', ')}.`;
+      const q = qualityReport(state, { from: b[0], to: b[1], lang });
+      const P1 = (v) => String(Math.round(v * 10) / 10);
+      const worst = q.byStage.find((x) => x.rejected > 0);
+      const share = ` (${P1(q.pct)}%)`;
+      const where = worst ? (hi ? ` सबसे ज़्यादा ${worst.stage} पर, ${P1(worst.pct)}%।` : ` Highest at ${worst.stage}, ${P1(worst.pct)}%.`) : '';
+      return hi
+        ? `${R(range)} ${pieces(total)} ख़राब हुए${share}। वजह: ${top.join(', ')}।${where}`
+        : `${cap(R(range))}, ${pieces(total)} were rejected${share}. Reasons: ${top.join(', ')}.${where}`;
     }
 
     case 'disputes': {

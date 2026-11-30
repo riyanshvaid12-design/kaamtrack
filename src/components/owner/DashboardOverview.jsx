@@ -6,6 +6,7 @@ import { localName } from '../../lib/i18n.js';
 import { briefing, materialAlerts, readyStock } from '../../lib/business.js';
 import { stageBalances, workEvents } from '../../lib/validate.js';
 import { inPreset, disputeNotes, bottleneckNotes } from '../../lib/sheets.js';
+import { qualityAlerts } from '../../lib/quality.js';
 import { dashStrings } from '../../lib/i18nDashboard.js';
 import { flaggedEntries } from '../../lib/workerStats.js';
 import { IconAlert, IconBox, IconCheck, IconChevron, IconMic, IconSales, IconUsers } from '../icons.jsx';
@@ -299,6 +300,7 @@ export default function DashboardOverview() {
     ...bottleneckNotes(state, t).filter((x) => x.tone !== 'ok'),
     ...b.ready.filter((r) => r.ready <= 0).map((r) => ({ tone: 'warn', text: D.outOfStock(r.product) })),
     ...materialAlerts(state, lang), // raw material short / running low for open orders
+    ...qualityAlerts(state, new Date(), lang), // stuck lots, reject spikes
   ];
   const flagged = flaggedEntries(state.ledger).slice().reverse();
   const attention = alerts.length + flagged.length;
