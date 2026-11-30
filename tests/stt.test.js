@@ -249,3 +249,40 @@ test('transcribe: a 400 with the prompt is retried once without it (the words ar
     process.env.GROQ_API_KEY = '';
   }
 });
+
+test('Wispr Flow first (when WISPR_API_KEY is set) for a WAV clip; any Wispr failure → Groq Whisper', async () => {
+  process.env.GROQ_API_KEY = 'test-key';
+  process.env.WISPR_API_KEY = 'wispr-key';
+  const real = globalThis.fetch;
+  const calls = [];
+  let wisprStatus = 200;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes('wisprflow')) {
+      return wisprStatus === 200 ? new Response(JSON.stringify({ id: 'x', text: 'सौ पीस हो गए' }), { status: 200 }) : new Response('{"detail":"no"}', { status: wisprStatus });
+    }
+    return new Response(JSON.stringify({ text: 'ग्रोक ने लिखा' }), { status: 200 });
+  };
+  try {
+    assert.equal(STT.wisprEnabled(), true);
+    let r = await STT.transcribe(Buffer.from('RIFFfake'), 'audio/wav', { lang: 'hi', words: ['रमेश'] });
+    assert.deepEqual(r, { ok: true, text: 'सौ पीस हो गए', provider: 'wispr' });
+    const body = JSON.parse(calls[0].init.body);
+    assert.equal(body.audio, Buffer.from('RIFFfake').toString('base64'));
+    assert.deepEqual(body.language, ['hi']);
+    assert.deepEqual(body.context.dictionary_context, ['रमेश']);
+    assert.equal(calls[0].init.headers.Authorization, 'Bearer wispr-key');
+    wisprStatus = 500;
+    calls.length = 0;
+    r = await STT.transcribe(Buffer.from('RIFFfake'), 'audio/wav', { lang: 'hi' });
+    assert.equal(r.text, 'ग्रोक ने लिखा');
+    assert.equal(calls.length, 2, 'Wispr, then Groq');
+    calls.length = 0;
+    r = await STT.transcribe(Buffer.from('webm'), 'audio/webm', { lang: 'hi' });
+    assert.equal(calls.length, 1, 'not a WAV → straight to Groq');
+  } finally {
+    globalThis.fetch = real;
+    process.env.GROQ_API_KEY = '';
+    delete process.env.WISPR_API_KEY;
+  }
+});

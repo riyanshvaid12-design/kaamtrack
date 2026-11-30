@@ -23,7 +23,7 @@ export const recorderSupported = Boolean(
 // ---------- does the server have Whisper? ----------
 const STATUS_TTL_MS = 5 * 60 * 1000;
 const DOWN_MS = 15 * 1000; // after an error, use the browser's recogniser briefly (it is much worse at Hindi)
-let status = { whisper: false, checkedAt: 0, downUntil: 0, deniedFor: new Set() };
+let status = { whisper: false, wispr: false, checkedAt: 0, downUntil: 0, deniedFor: new Set() };
 let statusPromise = null;
 const subs = new Set();
 const emit = () => subs.forEach((fn) => fn());
@@ -45,6 +45,7 @@ export function refreshCloudStatus(force = false) {
     .then((r) => r.json())
     .then((b) => {
       status.whisper = Boolean(b?.whisper);
+      status.wispr = Boolean(b?.wispr);
     })
     .catch(() => {
       status.whisper = false;
@@ -375,5 +376,50 @@ export function reportVoice(event, headers = {}) {
     }).catch(() => {});
   } catch {
     /* ignore */
+  }
+}
+
+/** Does the server use Wispr Flow first? (Then clips go as 16 kHz WAV, which Wispr needs.) */
+export const wisprReady = () => status.wispr;
+
+/** Any recorded clip → 16 kHz mono 16-bit WAV (for Wispr Flow). Resolves null if the browser can't. */
+export async function toWav16k(blob) {
+  try {
+    const AC = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+    const OAC = typeof window !== 'undefined' && (window.OfflineAudioContext || window.webkitOfflineAudioContext);
+    if (!AC || !OAC) return null;
+    const data = await blob.arrayBuffer();
+    const c = audioContext() ?? new AC();
+    const decoded = await new Promise((res, rej) => {
+      const pr = c.decodeAudioData(data.slice(0), res, rej);
+      pr?.then?.(res, rej);
+    });
+    const rate = 16000;
+    const off = new OAC(1, Math.max(1, Math.ceil(decoded.duration * rate)), rate);
+    const src = off.createBufferSource();
+    src.buffer = decoded;
+    src.connect(off.destination);
+    src.start();
+    const out = (await off.startRendering()).getChannelData(0);
+    const buf = new ArrayBuffer(44 + out.length * 2);
+    const v = new DataView(buf);
+    const str = (o, t) => [...t].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+    str(0, 'RIFF');
+    v.setUint32(4, 36 + out.length * 2, true);
+    str(8, 'WAVE');
+    str(12, 'fmt ');
+    v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true);
+    v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true);
+    v.setUint32(28, rate * 2, true);
+    v.setUint16(32, 2, true);
+    v.setUint16(34, 16, true);
+    str(36, 'data');
+    v.setUint32(40, out.length * 2, true);
+    for (let i = 0; i < out.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, out[i])) * 0x7fff, true);
+    return new Blob([buf], { type: 'audio/wav' });
+  } catch {
+    return null;
   }
 }

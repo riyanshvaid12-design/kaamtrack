@@ -8,7 +8,7 @@
 //  - we finish after ~2.5 s of silence, on the "Done" button, or at a hard time limit;
 //  - every event/error is published to a small diagnostics store shown on screen.
 import { useSyncExternalStore } from 'react';
-import { cloudReady, markCloudDown, recordClip, refreshCloudStatus, reportVoice, transcribeClip } from './cloudVoice.js';
+import { cloudReady, markCloudDown, recordClip, refreshCloudStatus, reportVoice, toWav16k, transcribeClip, wisprReady } from './cloudVoice.js';
 
 const hasWindow = typeof window !== 'undefined';
 const Recognition = hasWindow ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -273,6 +273,11 @@ export async function listen(opts = {}) {
   onInterim?.('…');
   active = session; // stopAll() while Whisper is busy → resolve null, don't reopen the mic
   const whisperLang = lang.startsWith('en') ? 'en' : 'hi';
+  // Wispr Flow on the server wants 16 kHz WAV; Groq Whisper takes it too, so it is safe either way.
+  if (wisprReady()) {
+    const wav = await toWav16k(rec.blob);
+    if (wav) rec = { ...rec, blob: wav, mime: 'audio/wav' };
+  }
   try {
     let text;
     try {

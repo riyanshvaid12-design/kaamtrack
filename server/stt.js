@@ -23,7 +23,45 @@ export const MAX_AUDIO_BYTES = 3 * 1024 * 1024; // ~30 s of phone audio is well 
 const PER_USER_PER_MIN = 30;
 const PER_IP_PER_MIN = 60;
 
-export const sttEnabled = () => hasProvider('stt') && process.env.GROQ_STT !== '0';
+// Wispr Flow (optional, first when WISPR_API_KEY is set): it takes a base64 16 kHz WAV, so phones send
+// WAV only when /api/voice/status says wispr:true. Any Wispr failure → Groq Whisper with the same clip.
+const WISPR_KEY = () => (process.env.WISPR_API_KEY || '').trim();
+const WISPR_URL = () => process.env.WISPR_API_URL || 'https://platform-api.wisprflow.ai/api/v1/dash/api';
+export const wisprEnabled = () => Boolean(WISPR_KEY()) && process.env.GROQ_STT !== '0';
+export const sttEnabled = () => (hasProvider('stt') || wisprEnabled()) && process.env.GROQ_STT !== '0';
+
+/** One clip to Wispr Flow. Resolves { ok:true, text } or { ok:false, code, status? }. Never throws. */
+export async function wisprTranscribe(audio, { lang = 'hi', words = [], timeoutMs = 6000 } = {}) {
+  try {
+    const res = await fetch(WISPR_URL(), {
+      method: 'POST',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${WISPR_KEY()}` },
+      body: JSON.stringify({
+        audio: Buffer.from(audio).toString('base64'),
+        ...(lang === 'en' ? {} : { language: ['hi'] }),
+        context: { app: { name: 'KaamTrack', type: 'other' }, dictionary_context: words.slice(0, 100) },
+      }),
+    });
+    if (!res.ok) {
+      console.warn(`[voice] Wispr answered ${res.status}`);
+      return { ok: false, code: 'error', status: res.status };
+    }
+    const body = await res.json();
+    return { ok: true, text: String(body?.text ?? '') };
+  } catch (e) {
+    return { ok: false, code: e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'error' };
+  }
+}
+/** The factory's own words, for Wispr's dictionary. */
+export function vocabularyWords(state) {
+  const products = state?.products ?? [];
+  return uniq([
+    ...products.flatMap((p) => (p.stages ?? []).map(oneName)),
+    ...products.map(oneName),
+    ...(state?.workers ?? []).filter((w) => w.status !== 'rejected').map(oneName),
+  ]);
+}
 
 // ---------- the vocabulary hint (Whisper "prompt") ----------
 const nameOf = (x) => [x?.name?.hi, x?.name?.en].filter(Boolean);
@@ -90,10 +128,16 @@ const extOf = (mime) => {
  * Send one clip to Groq Whisper.
  * Resolves { ok:true, text } or { ok:false, code: 'no-key'|'empty'|'timeout'|'error' }.
  */
-export async function transcribe(audio, mime, { lang = 'hi', prompt = '' } = {}) {
+export async function transcribe(audio, mime, { lang = 'hi', prompt = '', words = [] } = {}) {
   if (!sttEnabled()) return { ok: false, code: 'no-key' };
   if (!audio?.length) return { ok: false, code: 'empty' };
   const type = String(mime || 'audio/webm').split(';')[0];
+  if (wisprEnabled() && /wav/.test(type)) {
+    const w = await wisprTranscribe(audio, { lang, words });
+    if (w.ok) return { ok: true, text: cleanTranscript(w.text), provider: 'wispr' };
+    if (!hasProvider('stt')) return { ok: false, code: w.code, ...(w.status ? { status: w.status } : {}) };
+  }
+  if (!hasProvider('stt')) return { ok: false, code: 'no-key' };
   // Hindi: say so (Devanagari output, which the parser knows best). English: let Whisper detect,
   // because en-IN speakers mix in Hindi words. GROQ_STT_LANGUAGE=auto turns the hint off.
   const hint = process.env.GROQ_STT_LANGUAGE ?? (lang === 'en' ? 'auto' : 'hi');
@@ -183,7 +227,7 @@ export function mountStt(app, { who, getState, requireOwner }) {
 
   app.get('/api/voice/status', (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, whisper: sttEnabled() });
+    res.json({ ok: true, whisper: sttEnabled(), wispr: wisprEnabled() });
   });
 
   app.post(
@@ -209,7 +253,7 @@ export function mountStt(app, { who, getState, requireOwner }) {
       if (!audio?.length) return res.status(400).json({ ok: false, code: 'empty' });
       const lang = req.query.lang === 'en' ? 'en' : 'hi';
       const t0 = Date.now();
-      const r = await transcribe(audio, req.get('content-type'), { lang, prompt: vocabularyPrompt(getState(), lang) });
+      const r = await transcribe(audio, req.get('content-type'), { lang, prompt: vocabularyPrompt(getState(), lang), words: vocabularyWords(getState()) });
       const m = metaOf(req.query.meta);
       logVoice({
         kind: r.ok ? (r.text ? 'heard' : 'empty') : 'failed',
@@ -234,5 +278,5 @@ export function mountStt(app, { who, getState, requireOwner }) {
     if (err?.type === 'entity.too.large') return res.status(413).json({ ok: false, code: 'too-big' });
     next(err);
   });
-  if (sttEnabled()) console.log(`[voice] AI voice on: Groq Whisper (${MODEL()}) for phone mics`);
+  if (sttEnabled()) console.log(`[voice] AI voice on: ${wisprEnabled() ? 'Wispr Flow first, then ' : ''}Groq Whisper (${MODEL()}) for phone mics`);
 }
