@@ -122,14 +122,19 @@ export function stuckLots(state, now = new Date(), { lang = 'hi' } = {}) {
 /** Alert lines for the dashboard / evening summary: { tone, text }. */
 export function qualityAlerts(state, now = new Date(), lang = 'hi') {
   const hi = lang !== 'en';
+  // Only the worst few, so the "to check" list stays readable; the rest are counted in one line.
+  const lots = stuckLots(state, now, { lang });
+  const spikes = rejectSpikes(state, now, { lang });
+  const more = lots.length > 3 ? [{ tone: 'warn', text: hi ? `और ${lots.length - 3} लॉट भी अटके हैं (स्टेज रिपोर्ट देखें)।` : `${lots.length - 3} more lots are stuck (see the stage report).` }] : [];
   return [
-    ...stuckLots(state, now, { lang }).map((l) => ({
+    ...lots.slice(0, 3).map((l) => ({
       tone: 'warn',
       text: hi
         ? `अटका हुआ लॉट: ${l.product} के ${N(l.waiting)} पीस ${l.stage} पर ${N(l.days)} दिन से आगे नहीं बढ़े।`
         : `Stuck lot: ${N(l.waiting)} pieces of ${l.product} at ${l.stage} have not moved for ${N(l.days)} days.`,
     })),
-    ...rejectSpikes(state, now, { lang }).map((s) => ({
+    ...more,
+    ...spikes.slice(0, 2).map((s) => ({
       tone: 'warn',
       text: hi
         ? `ख़राब माल बढ़ा: ${s.name} — पिछले 2 दिन में ${N(s.pct)}% ख़राब (आम तौर पर ${N(s.usual)}%)।`

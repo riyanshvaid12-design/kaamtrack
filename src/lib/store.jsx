@@ -346,7 +346,7 @@ export function StoreProvider({ children }) {
       },
 
       /** Demo only: the server archives the current data and reseeds; every device reloads. */
-      resetDemo: async () => {
+      resetDemo: async ({ big = false } = {}) => {
         if (DEMO) {
           dispatch({ type: 'SERVER_STATE', data: demoReset(), pending: [], keepSetup: false });
           return;
@@ -356,7 +356,7 @@ export function StoreProvider({ children }) {
         setupDirty.current = false;
         setupBase.current = null;
         try {
-          await api.resetDemo();
+          await api.resetDemo({ big });
           await refresh();
         } catch {
           setSync({ status: 'offline' });

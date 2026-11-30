@@ -61,7 +61,7 @@ export const api = {
   },
   event: (event) => request('/api/event', { method: 'POST', body: JSON.stringify(event) }),
   setup: (setup) => request('/api/setup', { method: 'POST', body: JSON.stringify(setup) }),
-  resetDemo: () => request('/api/reset-demo', { method: 'POST' }),
+  resetDemo: ({ big = false } = {}) => request('/api/reset-demo', { method: 'POST', body: JSON.stringify({ big }), timeout: 20000 }),
   ownerStatus: () => request('/api/owner/status'),
   ownerLogin: (pin) => request('/api/owner/login', { method: 'POST', body: JSON.stringify({ pin }) }),
   changePin: (newPin) => request('/api/owner/pin', { method: 'POST', body: JSON.stringify({ newPin }) }),

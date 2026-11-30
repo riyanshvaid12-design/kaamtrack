@@ -50,6 +50,7 @@ import { buildPurchase, confirmPatch } from '../src/lib/voicePurchase.js';
 import { canAssignTasks, taskEvent } from '../src/lib/voiceTask.js';
 import { applyRules, checkSetup, checkShape, OWNER_TYPES, reversalNeedsOwner } from './rules.js';
 import { SETUP_KEYS, seedSetup, seedState, stampEvent, withStockDefaults } from '../src/lib/ledgerShape.js';
+import { buildDemoState } from '../src/demo/seed.js';
 import { allSales, briefing, exportCsv, findOrder, materialCover, orderStatuses, purchaseRows, rangeStart, rawMaterials, readyStock, salesIn, wageSheet, wipByStage } from '../src/lib/business.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -89,6 +90,14 @@ function seedSetupDefaults() {
 }
 function seed() {
   state = seedState({ id: 'server', label: 'demo seed' });
+  storage.saveSetup(pickSetup(state));
+  storage.appendMany(state.ledger);
+}
+/** The big demo factory (the same one /demo plays): 12 designs, 40 workers, 3 weeks of entries. */
+function bigSeed() {
+  const big = buildDemoState(Date.now());
+  // Keep the owner's own settings (summary time, join code…) but the demo's name and story.
+  state = { ...seedSetupDefaults(), ...big, business: { ...(state?.business ?? {}), ...big.business }, purchaseOrders: [] };
   storage.saveSetup(pickSetup(state));
   storage.appendMany(state.ledger);
 }
@@ -226,8 +235,9 @@ app.post('/api/setup', requireOwner, (req, res) => {
 });
 
 app.post('/api/reset-demo', requireOwner, (req, res) => {
-  storage.archive();
-  seed();
+  storage.archive(); // the old data is moved to data/archive, never deleted
+  if (req.body?.big) bigSeed();
+  else seed();
   broadcast('reset', {});
   res.json({ ok: true, events: state.ledger.length });
 });

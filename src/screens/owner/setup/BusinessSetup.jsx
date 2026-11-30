@@ -93,7 +93,21 @@ export default function BusinessSetup() {
             </div>
             <div className="px-5 py-4">
               <p className="mb-2 text-xs text-slate-500">{t.resetDemoHint}</p>
-              <Button onClick={() => window.confirm(t.resetDemoConfirm) && resetDemo()}>{t.resetDemo}</Button>
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => window.confirm(t.resetDemoConfirm) && resetDemo()}>{t.resetDemo}</Button>
+                <Button
+                  variant="primary"
+                  onClick={() =>
+                    window.confirm(
+                      lang === 'en'
+                        ? 'Load the BIG demo factory (12 designs, 40 workers, 3 weeks of entries, orders, sales, purchases)? The current data is moved to the archive, not deleted.'
+                        : 'बड़ा डेमो कारखाना भरें (12 डिज़ाइन, 40 कारीगर, 3 हफ़्ते की एंट्री, ऑर्डर, बिक्री, ख़रीद)? अभी का डेटा आर्काइव में चला जाएगा, मिटेगा नहीं।',
+                    ) && resetDemo({ big: true })
+                  }
+                >
+                  {lang === 'en' ? 'Load big demo factory' : 'बड़ा डेमो डेटा भरें'}
+                </Button>
+              </div>
             </div>
           </dl>
         </aside>
