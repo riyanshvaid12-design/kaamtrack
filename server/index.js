@@ -389,6 +389,7 @@ telegram.mount(app, requireOwner);
 // The owner (PIN) or an approved worker's phone (its sign-up token) may send a clip.
 const voiceWho = {
   getState: () => state,
+  requireOwner,
   who(req) {
     const pin = req.get('x-owner-pin');
     if (pin != null) return ownerPin.attempt(req.ip, pin).ok ? 'owner' : null;

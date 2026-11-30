@@ -1,6 +1,7 @@
 // Store / Supervisor phones: say a raw-material purchase, order or arrival (same voice flow as the
 // owner's mic, src/lib/voicePurchase.js), and — for a supervisor — confirm the Store's purchases.
 // Saves go to the server's worker endpoints (the owner PIN stays on the owner's devices).
+import { cue } from '../../lib/earcon.js';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../lib/store.jsx';
 import { joinUi } from '../../lib/i18nJoin.js';
@@ -87,7 +88,7 @@ export default function WorkerPurchase({ worker }) {
       setPhase('listening');
       let heard;
       try {
-        heard = await listen({ lang: LOCALES[lang], cloud: workerCloud(worker, workerToken.get()), silenceMs: 1400, startTimeoutMs: 8000, maxMs: 25000, onInterim: setInterim });
+        heard = await listen({ lang: LOCALES[lang], cloud: workerCloud(worker, workerToken.get()), silenceMs: 1400, startTimeoutMs: 8000, maxMs: 25000, onInterim: setInterim, onStart: () => cue('listen') });
       } catch {
         add('app', J.micNo, 'warn');
         break;

@@ -109,6 +109,56 @@ function TelegramCard() {
 }
 
 /** The factory join code new worker phones enter once (separate from the owner PIN). */
+/** Every voice attempt the server saw: what Whisper wrote, how long it took, and why one failed. */
+function VoiceLogCard() {
+  const { state } = useStore();
+  const en = state.lang === 'en';
+  const [log, setLog] = useState(null);
+  const load = async () => {
+    try {
+      setLog(await api.voiceLog());
+    } catch {
+      setLog({ ok: false });
+    }
+  };
+  useEffect(() => {
+    load();
+  }, []);
+  const rows = log?.entries ?? [];
+  const tone = (k) => (k === 'heard' ? 'text-emerald-700' : k === 'empty' || k === 'discarded' ? 'text-slate-500' : 'text-red-700');
+  return (
+    <Card
+      title={en ? 'Voice log' : 'आवाज़ की जाँच (वॉइस लॉग)'}
+      hint={
+        en
+          ? `Every recording the server got, newest first: what Whisper wrote and how long it took. ${log?.model ? `Model: ${log.model}.` : ''}`
+          : `सर्वर तक पहुँची हर रिकॉर्डिंग, नई सबसे ऊपर: Whisper ने क्या लिखा और कितना समय लगा। ${log?.model ? `मॉडल: ${log.model}।` : ''}`
+      }
+    >
+      <Button onClick={load}>{en ? 'Refresh' : 'फिर से देखें'}</Button>
+      {log && !log.ok && <p className="mt-2 text-xs text-red-700">{en ? 'Could not load the log.' : 'लॉग नहीं खुल सका।'}</p>}
+      {log?.ok && !rows.length && <p className="mt-2 text-xs text-slate-500">{en ? 'Nothing yet — speak into any mic, then refresh.' : 'अभी कुछ नहीं — कोई भी माइक बोलकर फिर देखें।'}</p>}
+      {rows.length > 0 && (
+        <ul className="mt-2 max-h-80 space-y-1 overflow-auto text-xs">
+          {rows.slice(0, 40).map((e, i) => (
+            <li key={i} className="rounded border border-slate-100 px-2 py-1">
+              <span className="tabular-nums text-slate-400">{String(e.at).slice(11, 19)}</span> <b className={tone(e.kind)}>{e.kind}</b>{' '}
+              <span className="text-slate-500">{e.who}</span>
+              {e.ms != null && <span className="text-slate-500"> · {e.ms} ms</span>}
+              {e.openMs != null && <span className="text-slate-400"> · mic {e.openMs} ms</span>}
+              {e.clipMs != null && <span className="text-slate-400"> · clip {(e.clipMs / 1000).toFixed(1)} s</span>}
+              {e.level != null && <span className="text-slate-400"> · level {e.level}</span>}
+              {e.code && <span className="text-red-700"> · {e.code}</span>}
+              {e.reason && <span className="text-amber-800"> · {e.reason}</span>}
+              {e.text != null && <div className="text-[13px] text-slate-900">“{e.text}”</div>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
 function JoinCodeCard() {
   const { state } = useStore();
   const J = joinUi(state.lang);
@@ -325,6 +375,7 @@ export default function DataPage() {
         </Card>
         <JoinCodeCard />
         <TelegramCard />
+        <VoiceLogCard />
         <Card title={S.lockDevice} hint={S.lockHint}>
           <Button onClick={lock}>🔒 {S.lockDevice}</Button>
         </Card>

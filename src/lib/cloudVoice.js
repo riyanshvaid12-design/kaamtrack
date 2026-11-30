@@ -22,7 +22,7 @@ export const recorderSupported = Boolean(
 
 // ---------- does the server have Whisper? ----------
 const STATUS_TTL_MS = 5 * 60 * 1000;
-const DOWN_MS = 2 * 60 * 1000; // after an error, use the browser's recogniser for a while
+const DOWN_MS = 15 * 1000; // after an error, use the browser's recogniser briefly (it is much worse at Hindi)
 let status = { whisper: false, checkedAt: 0, downUntil: 0, deniedFor: new Set() };
 let statusPromise = null;
 const subs = new Set();
@@ -165,18 +165,47 @@ export function createSpeechDetector({ minLevel = 0.006, ratio = 2.2, startFrame
  */
 const DEAD_METER_MS = 7000; // recording length when the level meter can't hear anything
 
-export function recordClip({ silenceMs = 2500, startTimeoutMs = 10000, maxMs = 30000, startDelayMs = 0 } = {}) {
+// Opening the mic takes 0.3–1 s on phones. Laptops and Android keep it open for a little while
+// between turns, so the next recording starts at once and the first words are not lost.
+// (iPhone plays replies quietly while a mic is open, so it still closes the mic after each clip.)
+const WARM_MS = 20000;
+let warm = null; // { stream, timer }
+async function openMic() {
+  if (warm && warm.stream.getAudioTracks().some((t) => t.readyState === 'live')) {
+    clearTimeout(warm.timer);
+    const s = warm.stream;
+    warm = null;
+    return s;
+  }
+  warm = null;
+  return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+}
+function releaseMic(stream) {
+  if (IOS) return stream.getTracks().forEach((t) => t.stop());
+  if (warm) warm.stream.getTracks().forEach((t) => t.stop());
+  warm = { stream, timer: setTimeout(() => (stream.getTracks().forEach((t) => t.stop()), (warm = null)), WARM_MS) };
+}
+/** Close a kept-open mic now (leaving the voice screen). */
+export function closeMic() {
+  if (!warm) return;
+  clearTimeout(warm.timer);
+  warm.stream.getTracks().forEach((t) => t.stop());
+  warm = null;
+}
+
+export function recordClip({ silenceMs = 2500, startTimeoutMs = 10000, maxMs = 30000, startDelayMs = 0, onStart } = {}) {
   let finishNow = () => {};
   let cancelNow = () => {};
   let early = null; // finish/cancel pressed before the mic was open
   const promise = (async () => {
     // No running level meter (iOS before a tap, or after a call): still record, just without
     // silence detection — the clip ends at "Done" or after a few seconds. Whisper decides.
+    const tAsk = Date.now();
     const c = await runningContext();
     if (startDelayMs) await new Promise((r) => setTimeout(r, startDelayMs));
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      stream = await openMic();
     } catch (e) {
       const code = e?.name === 'NotAllowedError' || e?.name === 'SecurityError' ? 'denied' : e?.name === 'NotFoundError' ? 'no-mic' : 'mic-error';
       throw Object.assign(new Error(code), { code });
@@ -238,14 +267,24 @@ export function recordClip({ silenceMs = 2500, startTimeoutMs = 10000, maxMs = 3
         else rec.onstop();
       };
       rec.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop()); // release the mic so the speaker is loud again (iOS)
+        releaseMic(stream); // iOS: closed now so the speaker is loud again; elsewhere kept warm briefly
         // Let iOS switch the audio back to playback, so the spoken reply is heard; the next tap or
         // recording resumes the meter.
         if (c && IOS) c.suspend?.().catch(() => {});
         if (outcome === 'cancel') return resolve(null);
         const type = rec.mimeType || mime || 'audio/webm';
         // A dead meter (it never moved) can't tell silence from speech: let Whisper decide.
-        resolve({ blob: new Blob(chunks, { type }), mime: type, spoke: detector.started || detector.maybeSpoke || meterDead, ms: Date.now() - t0 });
+        resolve({
+          blob: new Blob(chunks, { type }),
+          mime: type,
+          // A quiet voice may never pass the detector: anything clearly above the room's noise is sent.
+          spoke: detector.started || detector.maybeSpoke || meterDead || maxLevel >= 0.02,
+          ms: Date.now() - t0,
+          openMs: t0 - tAsk, // how long the mic took to open (words said in this time are lost)
+          maxLevel: Math.round(maxLevel * 1000) / 1000,
+          meterDead,
+          heard: detector.started,
+        });
       };
       let maxLevel = 0;
       let meterDead = !analyser;
@@ -279,6 +318,12 @@ export function recordClip({ silenceMs = 2500, startTimeoutMs = 10000, maxMs = 3
       finishNow = () => close('stop');
       cancelNow = () => close('cancel');
       rec.start(250);
+      // Only now is the mic really recording: this is when the "speak now" beep belongs.
+      try {
+        onStart?.();
+      } catch {
+        /* ignore */
+      }
       if (early === 'finish') close('stop');
     });
   })();
@@ -289,8 +334,9 @@ export function recordClip({ silenceMs = 2500, startTimeoutMs = 10000, maxMs = 3
  * Send a clip to the server. Resolves the text ('' = nothing understandable),
  * or rejects with { code } so the caller can fall back to the browser.
  */
-export async function transcribeClip(blob, mime, { lang = 'hi', headers = {}, timeoutMs = 8000 } = {}) {
-  const res = await fetch(`/api/voice/transcribe?lang=${lang === 'en' ? 'en' : 'hi'}`, {
+export async function transcribeClip(blob, mime, { lang = 'hi', headers = {}, timeoutMs = 10000, meta = null } = {}) {
+  const m = meta ? `&meta=${encodeURIComponent(JSON.stringify(meta).slice(0, 300))}` : '';
+  const res = await fetch(`/api/voice/transcribe?lang=${lang === 'en' ? 'en' : 'hi'}${m}`, {
     method: 'POST',
     cache: 'no-store',
     headers: { 'Content-Type': mime || 'application/octet-stream', ...headers },
@@ -314,3 +360,20 @@ export function workerCloud(worker, token) {
 }
 /** listen({ cloud }) for the owner's device (the owner PIN). */
 export const ownerCloud = (pin) => ({ key: 'owner', headers: { 'X-Owner-Pin': String(pin ?? '') } });
+
+/**
+ * Tell the server what happened to a clip that never reached Whisper (discarded as silence, or
+ * the browser's recogniser took over), so the owner's voice log shows every attempt. Best effort.
+ */
+export function reportVoice(event, headers = {}) {
+  try {
+    fetch('/api/voice/event', {
+      method: 'POST',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify({ ...event, ua: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 120) : '' }),
+    }).catch(() => {});
+  } catch {
+    /* ignore */
+  }
+}

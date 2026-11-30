@@ -20,11 +20,14 @@ test('vocabulary prompt: this factory\'s workers, stages and Hindi number words,
   const setup = seedSetup();
   const p = STT.vocabularyPrompt({ ...setup, workers: [...setup.workers, { id: 99, name: { hi: 'छुपा', en: '' }, status: 'rejected' }] }, 'hi');
   assert.ok(p.includes('रमेश'), p);
-  assert.ok(p.includes('साढ़े तीन सौ'));
+  assert.ok(p.includes('डेढ़ सौ'));
   const stage = setup.products[0].stages[0].name.hi;
   assert.ok(p.includes(stage), 'stage names are in the prompt');
   assert.ok(!p.includes('छुपा'), 'a rejected worker is left out');
-  assert.ok(p.length <= 601, `prompt is ${p.length} chars`);
+  // Groq refuses a prompt over 896 UTF-8 bytes (each Devanagari letter is 3): that broke every Hindi clip.
+  assert.ok(Buffer.byteLength(p) <= STT.PROMPT_MAX_BYTES, `prompt is ${Buffer.byteLength(p)} bytes`);
+  const many = { ...setup, workers: Array.from({ length: 200 }, (_, i) => ({ id: i + 1, name: { hi: `कारीगर नंबर ${i + 1}`, en: '' } })) };
+  assert.ok(Buffer.byteLength(STT.vocabularyPrompt(many, 'hi')) <= STT.PROMPT_MAX_BYTES, 'a big factory still fits');
 });
 
 test('Whisper "hearing" things in silence never becomes an entry', () => {
@@ -96,10 +99,10 @@ test('transcribe: sends the clip, model, Hindi hint and vocabulary to Groq; key 
       },
       () => STT.transcribe(Buffer.alloc(2000, 1), 'audio/mp4', { lang: 'hi', prompt: 'कारीगर: रमेश' }),
     );
-    assert.deepEqual(r, { ok: true, text: 'बुनाई के साढ़े तीन सौ पीस' });
+    assert.deepEqual(r, { ok: true, text: 'बुनाई के साढ़े तीन सौ पीस', provider: 'groq1' });
     assert.match(seen.url, /audio\/transcriptions$/);
     assert.equal(seen.auth, 'Bearer test-key');
-    assert.equal(seen.form.get('model'), 'whisper-large-v3-turbo');
+    assert.equal(seen.form.get('model'), 'whisper-large-v3');
     assert.equal(seen.form.get('language'), 'hi');
     assert.equal(seen.form.get('prompt'), 'कारीगर: रमेश');
     assert.equal(seen.form.get('file').name, 'clip.m4a'); // iPhone Safari records audio/mp4
@@ -120,7 +123,7 @@ test('transcribe: a Groq error or a slow answer → a code, so the phone falls b
   process.env.GROQ_STT_TIMEOUT_MS = '50';
   try {
     const err = await withFetch(async () => new Response('nope', { status: 500 }), () => STT.transcribe(Buffer.from('abc'), 'audio/webm'));
-    assert.deepEqual(err, { ok: false, code: 'error' });
+    assert.deepEqual(err, { ok: false, code: 'error', status: 500 });
     const slow = await withFetch(
       (url, init) =>
         new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))),
@@ -202,7 +205,7 @@ test('server with a key: owner and approved workers get text; others are refused
     const own = await srv.clip({ 'X-Owner-Pin': '1234' });
     assert.deepEqual([own.status, own.ok, own.text], [200, true, 'bunai sade teen sau piece']);
     assert.equal(groq.calls[0].auth, 'Bearer test-key');
-    assert.match(groq.calls[0].body, /whisper-large-v3-turbo/);
+    assert.match(groq.calls[0].body, /whisper-large-v3/);
     assert.match(groq.calls[0].body, /filename="clip\.m4a"/);
     // A worker the owner added (no phone token yet) works by id, like their entries do.
     assert.equal((await srv.clip({ 'X-Worker-Id': '12' })).ok, true);
@@ -225,5 +228,24 @@ test('server with a key: owner and approved workers get text; others are refused
   } finally {
     srv.stop();
     groq.close();
+  }
+});
+
+test('transcribe: a 400 with the prompt is retried once without it (the words are not lost)', async () => {
+  process.env.GROQ_API_KEY = 'test-key';
+  const real = globalThis.fetch;
+  const prompts = [];
+  globalThis.fetch = async (url, init) => {
+    prompts.push(init.body.get('prompt'));
+    return prompts.length === 1 ? new Response('{"error":{"code":"invalid_prompt"}}', { status: 400 }) : new Response(JSON.stringify({ text: 'सौ पीस' }), { status: 200 });
+  };
+  try {
+    const r = await STT.transcribe(Buffer.from('abc'), 'audio/webm', { prompt: 'बुनाई' });
+    assert.equal(r.ok, true);
+    assert.equal(r.text, 'सौ पीस');
+    assert.deepEqual(prompts, ['बुनाई', null]);
+  } finally {
+    globalThis.fetch = real;
+    process.env.GROQ_API_KEY = '';
   }
 });

@@ -726,7 +726,8 @@ export function useReportSession() {
       const t = STRINGS[lang];
       setPhase('listening');
       setTranscript('');
-      cue('listen');
+      // The beep comes when the mic is REALLY recording (onStart below), not before it opens:
+      // words said in the 0.3–1 s the mic takes to open used to be lost.
       // After a clear read-back: wait a few seconds for "नहीं"/a correction; silence means "save".
       const autoWait = ref.current.asking === 'confirm' && Boolean(ref.current.pending?.auto);
       if (autoWait) setAutoUntil(Date.now() + AUTO_SAVE_MS);
@@ -736,6 +737,7 @@ export function useReportSession() {
           lang: LOCALES[lang],
           cloud: cloudAuth(),
           onInterim: (s) => alive() && setTranscript(s),
+          onStart: () => alive() && cue('listen'),
           ...(autoWait ? { startTimeoutMs: AUTO_SAVE_MS } : {}),
         });
       } catch (e) {

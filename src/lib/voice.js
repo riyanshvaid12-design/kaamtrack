@@ -8,7 +8,7 @@
 //  - we finish after ~2.5 s of silence, on the "Done" button, or at a hard time limit;
 //  - every event/error is published to a small diagnostics store shown on screen.
 import { useSyncExternalStore } from 'react';
-import { cloudReady, markCloudDown, recordClip, refreshCloudStatus, transcribeClip } from './cloudVoice.js';
+import { cloudReady, markCloudDown, recordClip, refreshCloudStatus, reportVoice, transcribeClip } from './cloudVoice.js';
 
 const hasWindow = typeof window !== 'undefined';
 const Recognition = hasWindow ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -68,7 +68,7 @@ export const IS_IOS =
     (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1));
 const IOS_START_DELAY_MS = 350; // let the spoken prompt / beep release the audio first
 const SPEECH_GRACE_MS = 4000; // once speech is detected, wait this long for words to arrive
-const CLOUD_SILENCE_MS = 1400; // AI voice: shortest pause that ends a recording (the worker screen uses 1.6 s)
+const CLOUD_SILENCE_MS = 1500; // AI voice: shortest pause that ends a recording (the worker screen uses 1.6 s)
 const MAX_RESTARTS = IS_IOS ? 20 : 8; // Safari ends a session after nearly every phrase
 
 /**
@@ -99,7 +99,8 @@ export function joinResults(results, ios = IS_IOS) {
  * The browser's own recogniser. Listen until the worker stops talking. Resolves with the transcript ('' if nothing was heard,
  * null if cancelled). Rejects with { code } on hard errors (denied, no mic, network…).
  */
-function listenBrowser({ lang = LOCALES.hi, silenceMs = 1600, startTimeoutMs = 10000, maxMs = 30000, onInterim } = {}) {
+function listenBrowser({ lang = LOCALES.hi, silenceMs = 1600, startTimeoutMs = 10000, maxMs = 30000, onInterim, onStart } = {}) {
+  let started = false;
   if (!Recognition) return Promise.reject(fail('unsupported'));
   active?.cancel();
 
@@ -146,7 +147,18 @@ function listenBrowser({ lang = LOCALES.hi, silenceMs = 1600, startTimeoutMs = 1
       r.maxAlternatives = 1;
       const mine = () => r === rec && !done; // ignore late events from a replaced instance
 
-      r.onstart = () => mine() && setDiag({ state: 'listening', lastEvent: restarts ? 'restarted' : 'started' });
+      r.onstart = () => {
+        if (!mine()) return;
+        setDiag({ state: 'listening', lastEvent: restarts ? 'restarted' : 'started' });
+        if (!started) {
+          started = true;
+          try {
+            onStart?.(); // the "speak now" beep, once the engine really listens
+          } catch {
+            /* ignore */
+          }
+        }
+      };
       r.onspeechstart = () => {
         if (!mine()) return;
         setDiag({ lastEvent: 'speech' });
@@ -216,14 +228,23 @@ function listenBrowser({ lang = LOCALES.hi, silenceMs = 1600, startTimeoutMs = 1
  * problem (no key, network, timeout, refused) falls back to the browser's recogniser below.
  */
 export async function listen(opts = {}) {
-  const { cloud, lang = LOCALES.hi, silenceMs = 1600, startTimeoutMs = 10000, maxMs = 30000, onInterim } = opts;
+  const { cloud, lang = LOCALES.hi, silenceMs = 1600, startTimeoutMs = 10000, maxMs = 30000, onInterim, onStart } = opts;
   if (!cloud) return listenBrowser(opts);
   await refreshCloudStatus(); // cached; a quick check at most every few minutes
-  if (!cloudReady(cloud.key)) return listenBrowser(opts);
+  if (!cloudReady(cloud.key)) {
+    reportVoice({ kind: 'browser', reason: 'ai-voice-off-here' }, cloud.headers);
+    return listenBrowser(opts);
+  }
 
   active?.cancel();
   // Whisper needs the whole sentence: allow a natural pause ("40 kg resham ... Shah Yarn se") before stopping.
-  const clip = recordClip({ silenceMs: Math.max(silenceMs, CLOUD_SILENCE_MS), startTimeoutMs: startTimeoutMs + (IS_IOS ? IOS_START_DELAY_MS : 0), maxMs, startDelayMs: IS_IOS ? IOS_START_DELAY_MS : 0 });
+  const clip = recordClip({
+    silenceMs: Math.max(silenceMs, CLOUD_SILENCE_MS),
+    startTimeoutMs: startTimeoutMs + (IS_IOS ? IOS_START_DELAY_MS : 0),
+    maxMs,
+    startDelayMs: IS_IOS ? IOS_START_DELAY_MS : 0,
+    onStart,
+  });
   let cancelled = false;
   const session = { finish: () => clip.finish(), cancel: () => ((cancelled = true), clip.cancel()) };
   active = session;
@@ -242,12 +263,25 @@ export async function listen(opts = {}) {
   if (rec === null || cancelled) return null;
   if (rec.unavailable) return listenBrowser(opts); // no audio meter here (iOS before a tap) → browser
   setDiag({ state: 'idle', lastEvent: 'ai-recorded' });
-  if (!rec.spoke || rec.blob.size < 1000) return ''; // nobody spoke: same as the browser's silence
+  const meta = { ms: rec.ms, openMs: rec.openMs, level: rec.maxLevel, heard: rec.heard, dead: rec.meterDead, bytes: rec.blob.size };
+  if (!rec.spoke || rec.blob.size < 1000) {
+    // Nobody spoke: same as the browser's silence. Logged, so a quiet voice that was dropped shows up.
+    reportVoice({ kind: 'discarded', ...meta }, cloud.headers);
+    return '';
+  }
 
   onInterim?.('…');
   active = session; // stopAll() while Whisper is busy → resolve null, don't reopen the mic
+  const whisperLang = lang.startsWith('en') ? 'en' : 'hi';
   try {
-    const text = await transcribeClip(rec.blob, rec.mime, { lang: lang.startsWith('en') ? 'en' : 'hi', headers: cloud.headers });
+    let text;
+    try {
+      text = await transcribeClip(rec.blob, rec.mime, { lang: whisperLang, headers: cloud.headers, meta });
+    } catch (e) {
+      // One quick retry for a blip (not for a refusal or a full limit): the words are already recorded.
+      if (cancelled || e?.code === 'not-allowed' || e?.code === 'busy') throw e;
+      text = await transcribeClip(rec.blob, rec.mime, { lang: whisperLang, headers: cloud.headers, meta: { ...meta, retry: 1 } });
+    }
     if (active === session) active = null;
     if (cancelled) return null;
     setDiag({ lastEvent: 'ai-text' });
@@ -258,6 +292,7 @@ export async function listen(opts = {}) {
     setDiag({ lastError: `ai-voice ${e?.code ?? 'error'}`, lastErrorAt: Date.now() });
     if (active === session) active = null;
     markCloudDown(e?.code, cloud.key);
+    reportVoice({ kind: 'browser', reason: `ai-voice-${e?.code ?? 'error'}`, ...meta }, cloud.headers);
     onInterim?.('');
     if (cancelled) return null;
     return listenBrowser(opts);

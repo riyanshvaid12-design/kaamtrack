@@ -122,7 +122,10 @@ function readNumber(tokens, start, stopAt) {
 
     if (isDigits(t)) {
       if (last && last !== 'mod') break; // two separate numbers
-      current = parseInt(t, 10) + mod;
+      const n = parseInt(t, 10);
+      // Whisper writes "साढ़े 300" / "सवा 200" (digits for the hundreds): that is 350 / 225, not 300.5.
+      const place = n >= 1000 && n % 1000 === 0 ? 1000 : n >= 100 && n % 100 === 0 ? 100 : 1;
+      current = mod && place > 1 && !MULT.has(tokens[j + 1] ?? '') ? n + mod * place : n + mod;
       mod = 0;
       last = 'unit';
       used = true;

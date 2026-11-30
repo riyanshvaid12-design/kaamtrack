@@ -4,6 +4,7 @@
 //   TaskAssign — supervisors: give a task by voice or typing, same words as the owner's "पूछिए" mic:
 //                "रमेश, 200 कुर्ते की कटाई आज करो" → read back → "हाँ". Saved through the server's
 //                supervisor endpoint (the owner PIN stays on the owner's devices). Also shows the team's progress.
+import { cue } from '../../lib/earcon.js';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../lib/store.jsx';
 import { api } from '../../lib/sync.js';
@@ -180,7 +181,7 @@ export function TaskAssign({ worker }) {
       setPhase('listening');
       let said;
       try {
-        said = await listen({ lang: LOCALES[lang], cloud: workerCloud(worker, workerToken.get()), silenceMs: 1400, startTimeoutMs: 8000, maxMs: 25000, onInterim: setInterim });
+        said = await listen({ lang: LOCALES[lang], cloud: workerCloud(worker, workerToken.get()), silenceMs: 1400, startTimeoutMs: 8000, maxMs: 25000, onInterim: setInterim, onStart: () => cue('listen') });
       } catch {
         add('app', C.micNo, 'warn');
         break;

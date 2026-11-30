@@ -2,6 +2,7 @@
 // Tap it → it greets ("नमस्ते! मैं आपकी क्या मदद कर सकता हूँ?"), listens, answers aloud and on screen,
 // then keeps listening for the next question until the owner says "बस / thank you", stays silent, or taps stop.
 // Answers come from src/lib/ownerAssistant.js (rule based, works offline, no keys).
+import { cue } from '../../lib/earcon.js';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../lib/store.jsx';
 import { answerOwner, detectLang, greetingBoth, suggestions, toSpeech } from '../../lib/ownerAssistant.js';
@@ -409,7 +410,7 @@ export default function OwnerAssistant() {
       setInterim('');
       let heard;
       try {
-        heard = await listen({ lang: LOCALES[lang], cloud: ownerCloud(ownerPin.get() ?? DEFAULT_PIN), silenceMs: 1400, startTimeoutMs: 8000, maxMs: 25000, onInterim: setInterim });
+        heard = await listen({ lang: LOCALES[lang], cloud: ownerCloud(ownerPin.get() ?? DEFAULT_PIN), silenceMs: 1400, startTimeoutMs: 8000, maxMs: 25000, onInterim: setInterim, onStart: () => cue('listen') });
       } catch (e) {
         if (alive()) add({ from: 'bot', text: errorText(c, e?.code), tone: 'warn' });
         break;
