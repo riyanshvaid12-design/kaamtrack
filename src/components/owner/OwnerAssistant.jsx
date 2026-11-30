@@ -12,6 +12,7 @@ import { purchaseAnswer, purchaseRow, purchaseSpeech, purchaseTurn } from '../..
 import { approvalReply, pendingWorkers, stagesText } from '../../lib/workerJoin.js';
 import { taskAnswer, taskTurn } from '../../lib/voiceTask.js';
 import { isOwnerSale, saleRow, saleTurn } from '../../lib/ownerSale.js';
+import { countTurn, withCount } from '../../lib/counts.js';
 import { joinUi } from '../../lib/i18nJoin.js';
 import { localName } from '../../lib/i18n.js';
 import { IconMic, IconX } from '../icons.jsx';
@@ -112,7 +113,7 @@ const errorText = (c, code) =>
   code === 'unsupported' ? c.noMic : code === 'denied' ? c.denied : code === 'insecure' ? c.insecure : c.micError;
 
 export default function OwnerAssistant() {
-  const { state, getLatest, addRow, approveWorker, appendEvent } = useStore();
+  const { state, getLatest, addRow, approveWorker, appendEvent, setBusiness } = useStore();
   const lang = state.lang === 'en' ? 'en' : 'hi';
   const c = COPY[lang];
   const [open, setOpen] = useState(false);
@@ -282,6 +283,16 @@ export default function OwnerAssistant() {
       if (!alive()) return true;
       setPhase('speaking');
       await speak(toSpeech(sale.text, sale.lang), LOCALES[sale.lang]);
+      return false;
+    }
+    // "godown mein 38 kg resham hai" / "galle mein 12,400 hai": a count, checked against the books.
+    const count = !orderFlow.current && !purchaseFlow.current && !taskFlow.current ? countTurn(question, getLatest(), { lang: detectLang(question, lang) }) : null;
+    if (count) {
+      setBusiness({ counts: withCount(getLatest().business, count.record).counts });
+      add({ from: 'bot', text: count.say });
+      if (!alive()) return true;
+      setPhase('speaking');
+      await speak(toSpeech(count.say, detectLang(question, lang)), LOCALES[detectLang(question, lang)]);
       return false;
     }
     // With Groq on, let the AI read an order said in everyday words ("Sharma ji ko 500 saree chahiye").

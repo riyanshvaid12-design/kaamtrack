@@ -6,7 +6,8 @@
 //   Wages:    approved − paid = still to pay                                   (all workers)
 import { reconcile } from './validate.js';
 import { localName } from './i18n.js';
-import { readyStock, rawMaterials, wageApprovals, wagePayments, exportCsv } from './business.js';
+import { allSales, purchaseRows, readyStock, rawMaterials, wageApprovals, wagePayments, exportCsv } from './business.js';
+import { countChecks } from './counts.js';
 
 const csvCell = (v) => {
   const s = String(v ?? '');
@@ -63,6 +64,23 @@ export function auditChecks(state, lang = 'hi') {
         : `Wages: approved ₹${n(approved)} − paid ₹${n(paid)} = still to pay ₹${n(due)} ${due >= 0 ? '✓' : '✗'}`,
     });
   }
+  // Money this month: what came in from sales and went out on purchases and wages.
+  const month = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
+  const sold = allSales(state).filter((s) => s.ts >= month).reduce((a, s) => a + (Number(s.amount) || 0), 0);
+  const bought = purchaseRows(state).filter((r) => r.ts >= month).reduce((a, r) => a + (r.amount || 0), 0);
+  const wagesPaid = wagePayments(state.ledger).filter((e) => e.ts >= month).reduce((a, e) => a + (Number(e.amount) || 0), 0);
+  if (sold || bought || wagesPaid) {
+    const net = Math.round((sold - bought - wagesPaid) * 100) / 100;
+    out.push({
+      group: 'money',
+      tone: 'ok',
+      text: hi
+        ? `इस महीने पैसा: बिक्री ₹${n(sold)} − ख़रीद ₹${n(bought)} − मज़दूरी ₹${n(wagesPaid)} = ₹${n(net)}`
+        : `Money this month: sales ₹${n(sold)} − purchases ₹${n(bought)} − wages paid ₹${n(wagesPaid)} = ₹${n(net)}`,
+    });
+  }
+  // What the owner counted by voice (godown stock, cash box) against the books.
+  out.push(...countChecks(state, lang));
   return out;
 }
 
