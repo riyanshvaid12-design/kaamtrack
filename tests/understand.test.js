@@ -47,10 +47,43 @@ test('no key → not used; with a mocked Groq → fields come back; a broken ans
 
 test('worker entry: model fields map onto the real design and stage; unknown ones are dropped', () => {
   const r = U.cleanEntry({ intent: 'work', design_code: '7', stage: 'बुनाई', good: 50, rejected: 2, reason: 'dhaga toot gaya' }, state);
-  assert.deepEqual(r, { intent: 'work', entry: { productId: 'p-saree', stageId: 's-weave', good: 50, rejected: 2, reason: 'dhaga toot gaya', received: null } });
+  assert.deepEqual(r, { intent: 'work', entry: { productId: 'p-saree', stageId: 's-weave', stageName: 'बुनाई', good: 50, rejected: 2, reason: 'dhaga toot gaya', received: null } });
   const odd = U.cleanEntry({ intent: 'delete-all', design_code: '42', stage: 'magic', good: -1 }, state);
   assert.equal(odd.intent, 'other');
   assert.equal(odd.entry.productId, null);
   assert.equal(odd.entry.stageId, null);
   assert.equal(odd.entry.good, null);
+});
+
+test('worker entry: mid-entry answers send the entry so far (DRAFT, EARLIER, ASKED) to the AI', async () => {
+  let seen = null;
+  const srv = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      seen = JSON.parse(JSON.parse(body).messages[1].content);
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ intent: 'work', design_code: '7', stage: 'बुनाई', good: 100 }) } }] }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  process.env.GROQ_API_URL = `http://127.0.0.1:${srv.address().port}`;
+  process.env.GROQ_API_KEY = 'test-key';
+  try {
+    const ctx = { draft: { intent: 'work', stage: 'बुनाई', good: 100, rejected: 'x' }, earlier: ['सौ पीस बुनाई'], asked: 'कौन सा डिज़ाइन?' };
+    const r = await U.understandEntry('डिज़ाइन 7', state, ctx);
+    assert.equal(r.ok, true);
+    assert.equal(r.entry.productId, 'p-saree');
+    assert.equal(r.entry.good, 100);
+    assert.deepEqual(seen.DRAFT, { intent: 'work', stage: 'बुनाई', good: 100 }); // bad values dropped
+    assert.deepEqual(seen.EARLIER, ['सौ पीस बुनाई']);
+    assert.equal(seen.ASKED, 'कौन सा डिज़ाइन?');
+    assert.equal(seen.SENTENCE, 'डिज़ाइन 7');
+    await U.understandEntry('डिज़ाइन 7 बुनाई 50', state);
+    assert.equal(seen.DRAFT, undefined); // a fresh entry has no draft
+  } finally {
+    process.env.GROQ_API_KEY = '';
+    delete process.env.GROQ_API_URL;
+    srv.close();
+  }
 });

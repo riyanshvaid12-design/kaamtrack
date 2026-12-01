@@ -51,6 +51,27 @@ const EMPTY = {
 const MAX_MISSES = 3;
 const FIELDS = ['intent', 'productId', 'stageId', 'good', 'rejected', 'reason', 'received', 'sold', 'party', 'orderId', 'sizeId'];
 
+const normWords = (s) =>
+  ` ${String(s ?? '')
+    .toLowerCase()
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .trim()} `;
+
+/**
+ * "डिज़ाइन 7, काम कटाई" when design 7 (a saree) has no cutting: the stage of ANOTHER design that the
+ * words name, so the app can say so plainly instead of silently asking "कौन सा काम?" again.
+ */
+export function foreignStage(text, product, products) {
+  if (!product) return null;
+  const t = normWords(text);
+  const said = (s) => [s.name?.hi, s.name?.en].filter((w) => w && w.length >= 2).some((w) => t.includes(normWords(w)));
+  if ((product.stages ?? []).some(said)) return null;
+  const own = new Set((product.stages ?? []).map((s) => s.name?.hi));
+  for (const p of products ?? []) for (const s of p.stages ?? []) if (!own.has(s.name?.hi) && said(s)) return s;
+  return null;
+}
+
 /** Which field a bare answer fills: the only one asked, else the count if a count was asked. */
 function expectFrom(asking) {
   if (!Array.isArray(asking)) return null;
@@ -144,7 +165,15 @@ export function useReportSession() {
    * and "हाँ" — the AI never saves. No AI (offline, no key, slow) → null = the words as said, rules only.
    */
   const aiEntryText = async (text) => {
-    if (ref.current.asking != null || typeof fetch !== 'function') return null;
+    if (typeof fetch !== 'function') return null;
+    // Mid-entry answers go to the AI too, WITH the entry so far, so it reads the whole talk as one entry
+    // (before, only the first sentence reached the AI and every answer after it was rules-only).
+    // Not for yes/no, who-is-speaking, reject reasons, sizes, sales or corrections: those have their own words.
+    const asking = ref.current.asking;
+    const d0 = ref.current.draft;
+    const midEntry = Array.isArray(asking);
+    if (asking != null && !midEntry) return null;
+    if (midEntry && (asking.some((f) => ['worker', 'reason', 'size', 'reverseReason', 'sold', 'party'].includes(f)) || ['sale', 'reversal'].includes(d0.intent))) return null;
     const auth = cloudAuth();
     if (!auth) return null;
     const c = ctx();
@@ -158,7 +187,7 @@ export function useReportSession() {
         method: 'POST',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json', ...auth.headers },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, ...(midEntry ? { context: entryContext(c, d0) } : {}) }),
         signal: AbortSignal.timeout?.(15000), // Gemini first, then Groq: wait for the AI, the rules are the last resort
       });
       r = await res.json();
@@ -168,23 +197,61 @@ export function useReportSession() {
     if (!r?.ok || !['work', 'receive'].includes(r.intent)) return null;
     const e = r.entry ?? {};
     const pos = (v) => (Number(v) > 0 ? Number(v) : null);
+    // A number the worker said as digits wins over a different number the AI made up.
+    const digits = new Set((text.match(/\d+/g) ?? []).map(Number));
+    const count = (ai, rule) => {
+      const a = pos(ai);
+      const b = pos(rule);
+      if (a != null && b != null && a !== b && digits.size && !digits.has(a) && digits.has(b)) return b;
+      return a ?? b;
+    };
     const productId = e.productId ?? rules.productId;
     const product = c.products.find((p) => p.id === productId);
     const stage = product?.stages?.find((x) => x.id === (e.stageId ?? (rules.productId === productId ? rules.stageId : null)));
-    if (!product) return null;
-    const design = product.code ? `डिज़ाइन ${product.code}` : localName(product, 'hi');
-    const size = hasSizes(product) ? parseSize(text, product) : null;
+    // No single design named ("बुनाई के दस पीस", and बुनाई is on six designs): keep what the AI DID
+    // understand — the stage and the counts. The worker's own stages pick the design, else we ask it.
+    // (Before, the whole AI answer was thrown away here, and the rules could not read "दास" = 10.)
+    const stageHi = stage?.name?.hi ?? (typeof e.stageName === 'string' ? e.stageName : '');
+    const design = !product ? '' : product.code ? `डिज़ाइन ${product.code}` : localName(product, 'hi');
+    const size = product && hasSizes(product) ? parseSize(text, product) : null;
     const sizeId = size ? resolveSize(product, size.canon) : null;
     const sizeWords = sizeId ? ` ${sizeLabel(product, sizeId)} साइज़` : ''; // keep the size the worker said
-    const stageWords = stage ? ` ${stage.name?.hi ?? ''}` : '';
+    const stageWords = stageHi ? ` ${stageHi}` : '';
     if (r.intent === 'receive') {
-      const n = pos(e.received) ?? pos(rules.received);
+      const n = count(e.received, rules.received);
+      if (!product && !stageHi && !n) return null;
       return `${design}${stageWords}${sizeWords}${n ? ` के ${n} पीस` : ''} मिले`.replace(/\s+/g, ' ').trim();
     }
-    const good = pos(e.good) ?? pos(rules.good);
-    const bad = pos(e.rejected) ?? pos(rules.rejected);
+    const good = count(e.good, rules.good);
+    const bad = count(e.rejected, rules.rejected);
+    if (!product && !stageHi && !good) return null;
     const reason = e.reason ?? rules.reason ?? '';
     return `${design}${stageWords}${sizeWords}${good ? ` ${good} पीस हो गए` : ''}${bad ? `, ${bad} रिजेक्ट ${reason}` : ''}`.replace(/\s+/g, ' ').trim();
+  };
+
+  /** "बुनाई" said before the design: the stage the candidates share (they are all the same stage name). */
+  const candidateStage = (c, d) => {
+    const x = d.stageCandidates?.[0];
+    return x ? c.products.find((p) => p.id === x.productId)?.stages?.find((s) => s.id === x.stageId) ?? null : null;
+  };
+
+  /** What the AI needs to carry the entry on: the draft in plain names, earlier sentences, the last question. */
+  const entryContext = (c, d) => {
+    const product = c.products.find((p) => p.id === d.productId);
+    const stage = product?.stages?.find((s) => s.id === d.stageId) ?? candidateStage(c, d);
+    return {
+      draft: {
+        intent: d.intent,
+        design_code: product ? String(product.code ?? product.id) : null,
+        stage: stage?.name?.hi ?? null,
+        good: d.good,
+        rejected: d.rejected,
+        reason: d.reason,
+        received: d.received,
+      },
+      earlier: (d.raw ?? []).slice(-4),
+      asked: ref.current.lastSpeech ?? null,
+    };
   };
 
   const resetEntry = () => {
@@ -233,7 +300,7 @@ export function useReportSession() {
   const understood = (c, d, product) => {
     const v = VOICE[c.lang] ?? VOICE.hi;
     const parts = [];
-    const stage = product?.stages.find((s) => s.id === d.stageId);
+    const stage = product?.stages.find((s) => s.id === d.stageId) ?? (!product ? candidateStage(c, d) : null);
     if (stage) parts.push(localName(stage, c.lang));
     if (product && c.products.length > 1) parts.push(designLabel(c, product));
     if (d.good != null) parts.push(v.pieces(d.good));
@@ -678,7 +745,16 @@ export function useReportSession() {
       const sized = resolveSize(c.products.find((p) => p.id === next.productId), sizeHit.canon);
       if (sized) next.sizeId = sized;
     }
+    // A stage this design does not have: say so, forget the old stage, and ask with this design's stages.
+    const wrongStage = next.intent !== 'sale' && next.intent !== 'reversal' ? foreignStage(words, c.products.find((p) => p.id === next.productId), c.products) : null;
+    if (wrongStage) {
+      const product = c.products.find((p) => p.id === next.productId);
+      next.stageId = null;
+      next.stageCandidates = [];
+      prefix += `${(VOICE[c.lang] ?? VOICE.hi).stageNotOnDesign(designLabel(c, product), localName(wrongStage, c.lang))} `;
+    }
     const progressed =
+      Boolean(wrongStage) ||
       ref.current.identity !== prevIdentity ||
       FIELDS.some((k) => next[k] !== prev[k]) ||
       next.stageCandidates.length !== prev.stageCandidates.length;
@@ -696,6 +772,7 @@ export function useReportSession() {
   }, []);
 
   const say = async (text, token) => {
+    ref.current.lastSpeech = text;
     addTurn('app', text);
     setPhase('speaking');
     await speak(text, LOCALES[getLatest().lang]);

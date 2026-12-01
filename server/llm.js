@@ -36,7 +36,7 @@ export function providers(kind = 'chat') {
     const fbUrl = (process.env.AI_FALLBACK_URL || '').trim();
     const fbModel = (process.env.AI_FALLBACK_MODEL || '').trim();
     if (fbKey && fbUrl && fbModel) out.push({ id: 'fallback', vendor: 'other', key: fbKey, url: fbUrl, model: fbModel });
-    const gem = (process.env.GEMINI_API_KEY || '').trim();
+    const gem = (process.env.GEMINI_API_KEY || '').trim().replace(/^(['"])(.*)\1$/, '$2'); // a key pasted in quotes still works
     if (gem) {
       const g = {
         id: 'gemini',
