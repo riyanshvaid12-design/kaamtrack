@@ -240,6 +240,33 @@ function buildLedger(products, workers, rand, days, now) {
     if (!moved) break;
   }
 
+  // Top-up: every stage of every design ends with pieces ready to work on, so any entry a worker says in
+  // the demo ("बुनाई के 50 पीस", "पैकिंग 20 पीस") is accepted instead of "सिर्फ 0 पीस बचे हैं".
+  // Pieces really flow: the stage before works them and hands them over, and this stage receives them;
+  // the first stage gets room by a bigger target. Finished stock (last stage's good) is unchanged.
+  const READY = 80;
+  const handOver = (p, i, n) => {
+    for (let left = n; left > 0; ) {
+      const chunk = Math.min(left, 25 + Math.floor(rand() * 16));
+      const prev = p.stages[i - 1];
+      push({ type: 'work', productId: p.id, stageId: prev.id, workerId: pick(crew.get(prev.id)).id, good: chunk, rejected: 0, reason: '' });
+      push({ type: 'receive', productId: p.id, stageId: p.stages[i].id, workerId: pick(crew.get(p.stages[i].id)).id, received: chunk, ...settleReceipt(ledger, p, i, chunk) });
+      left -= chunk;
+    }
+  };
+  const ensure = (p, i, amount) => {
+    const row = stageBalances(ledger, p)[i];
+    const missing = amount - row.available;
+    if (missing <= 0) return;
+    if (i === 0) {
+      p.targetQty += missing;
+      return;
+    }
+    ensure(p, i - 1, missing); // the stage before must have them to hand over
+    handOver(p, i, missing);
+  };
+  for (const p of products) for (let i = p.stages.length - 1; i >= 0; i--) ensure(p, i, READY);
+
   // Spread over working hours; the order (and so FIFO handover) is kept.
   const at = timeline(days, now);
   events.forEach((e, i) => {
