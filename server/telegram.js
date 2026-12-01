@@ -27,6 +27,7 @@ import { itemLabel, purchaseSpeech, purchaseTurn } from '../src/lib/voicePurchas
 import { isNewOrder, mergeOrder, missingOf, orderSpeech, parseOrderFields } from '../src/lib/ownerOrder.js';
 import { isOwnerSale, saleTurn } from '../src/lib/ownerSale.js';
 import { parseYesNo } from '../src/lib/parse.js';
+import { taskTurn } from '../src/lib/voiceTask.js';
 
 const TOKEN = () => (process.env.TELEGRAM_BOT_TOKEN || '').trim();
 const API = () => process.env.TELEGRAM_API_URL || 'https://api.telegram.org';
@@ -73,6 +74,7 @@ const HELP_TEXT = [
   '• नया ऑर्डर Sharma, डिज़ाइन 7, 500 पीस, 20 तारीख तक',
   '• 40 किलो रेशम ख़रीदा Shah Yarn से 600 रुपये किलो',
   '• Gupta ji को 10 साड़ी बेची 850 रुपये',
+  '• रमेश, 200 कुर्ते की कटाई आज करो',
 ].join(String.fromCharCode(10));
 
 const inr = (v) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(v) || 0);
@@ -113,8 +115,8 @@ const dayKey = (d = new Date()) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.g
 /**
  * brain (optional): { answer(text) → Promise<string>, transcribe(buffer, mime) → Promise<{ok,text}> }.
  * Without it the bot only sends alerts.
- * actions (optional): server/ownerActions.js. With it the owner can also PLACE an order, a purchase
- * or a sale (text or voice note); it is saved only after the owner taps ✅. Owner chat only.
+ * actions (optional): server/ownerActions.js. With it the owner can also PLACE an order, a purchase,
+ * a sale or a task (text or voice note); it is saved only after the owner taps ✅. Owner chat only.
  */
 export function createTelegram({ dataDir, getState, now = () => new Date(), brain = null, actions = null }) {
   const file = path.join(dataDir, 'telegram.json');
@@ -197,6 +199,7 @@ export function createTelegram({ dataDir, getState, now = () => new Date(), brai
     'bad-sale': NOTHING,
     'not-enough-stock': '⚠️ इतना तैयार माल अब नहीं है, बिक्री नहीं लिखी। फिर से भेजिए।',
     'order-closed': '⚠️ यह ख़रीद ऑर्डर अब खुला नहीं है, कुछ नहीं लिखा।',
+    'bad-task': '⚠️ टास्क नहीं दिया जा सका (कारीगर या काम अब ठीक नहीं)। फिर से भेजिए।',
     expired: 'ℹ️ यह बटन पुराना है या पहले ही दबाया जा चुका है। कुछ नया नहीं लिखा।',
   };
 
@@ -222,6 +225,7 @@ export function createTelegram({ dataDir, getState, now = () => new Date(), brai
     sale: (flow, text, st) => saleTurn(flow, text, st, { lang: 'hi' }),
     purchase: (flow, text, st) => purchaseTurn(flow, text, st, { lang: 'hi' }),
     order: orderTurn,
+    task: (flow, text, st) => taskTurn(flow, text, st, { lang: 'hi', now: now() }),
   };
 
   /** One owner message. Resolves true when it was about placing something (and was answered). */
@@ -246,8 +250,8 @@ export function createTelegram({ dataDir, getState, now = () => new Date(), brai
     let r = null;
     if (active) r = TURN[kind](active.flow, text, st);
     else {
-      // As in the app: a sale first ("…bech di"), then a purchase, then a new customer order.
-      for (const k of ['sale', 'purchase', 'order']) {
+      // As in the app: a sale first ("…bech di"), then a task, then a purchase, then a new customer order.
+      for (const k of ['sale', 'task', 'purchase', 'order']) {
         if (k === 'sale' && !isOwnerSale(text)) continue;
         r = TURN[k](null, text, st);
         if (r) {
@@ -286,6 +290,12 @@ export function createTelegram({ dataDir, getState, now = () => new Date(), brai
       const done = saleTurn(act.flow, 'हाँ', st, { lang: 'hi' });
       if (!done?.save) return { ok: false, code: 'bad-sale' };
       const r = actions.addSale(done.save);
+      return r.ok ? { ok: true, text: `✅ ${done.say}` } : r;
+    }
+    if (act.kind === 'task') {
+      const done = taskTurn(act.flow, 'हाँ', st, { lang: 'hi', now: now() });
+      if (!done?.save) return { ok: false, code: 'bad-task' };
+      const r = actions.addTask(done.save);
       return r.ok ? { ok: true, text: `✅ ${done.say}` } : r;
     }
     return { ok: false, code: 'expired' };

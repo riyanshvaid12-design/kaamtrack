@@ -9,8 +9,8 @@ import path from 'node:path';
 
 const { createOwnerActions } = await import('../server/ownerActions.js');
 const { createTelegram } = await import('../server/telegram.js');
-const { checkSetup } = await import('../server/rules.js');
-const { seedState } = await import('../src/lib/ledgerShape.js');
+const { checkSetup, checkShape, applyRules } = await import('../server/rules.js');
+const { seedState, stampEvent } = await import('../src/lib/ledgerShape.js');
 const { readyOf } = await import('../src/lib/business.js');
 
 /** A small server stand-in: the same setup check index.js runs before saving. */
@@ -19,6 +19,15 @@ function world() {
   const saves = [];
   const actions = createOwnerActions({
     getState: () => state,
+    appendEvent(fields) {
+      const incoming = { id: `e-t-${state.ledger.length}-${Math.random().toString(36).slice(2, 6)}`, ts: Date.now(), ...fields };
+      if (checkShape(incoming)) return { ok: false, code: 'malformed' };
+      const v = applyRules(incoming, state);
+      if (!v.ok) return { ok: false, code: v.code };
+      const event = stampEvent(state, v.event);
+      state.ledger.push(event);
+      return { ok: true, event };
+    },
     saveSetup(next) {
       const error = checkSetup(next);
       if (error) return error;
@@ -258,6 +267,46 @@ test('without actions the bot behaves exactly as before (no buttons, questions o
     assert.equal(b.mock.sent().at(-1).text, 'उत्तर');
     assert.equal(b.mock.sent().at(-1).reply_markup, undefined);
     tg.stop();
+  } finally {
+    b.close();
+  }
+});
+
+test('task: one owner task event through the ledger rules; a bad worker or stage saves nothing', () => {
+  const { state, actions } = world();
+  const n = state.ledger.length;
+  const ok = actions.addTask({ type: 'task', workerId: 0, assignee: 12, productId: 'p-kurta', stageId: 'k-cut', qty: 200, date: '2026-12-01', raw: 'x' });
+  assert.equal(ok.ok, true);
+  const e = state.ledger.at(-1);
+  assert.deepEqual([e.type, e.workerId, e.assignee, e.qty, e.by], ['task', 0, 12, 200, 0]);
+  assert.equal(actions.addTask({ type: 'task', assignee: 999, productId: 'p-kurta', stageId: 'k-cut', qty: 5, date: '2026-12-01' }).code, 'bad-task');
+  assert.equal(actions.addTask({ type: 'task', assignee: 12, productId: 'p-kurta', stageId: 'nope', qty: 5, date: '2026-12-01' }).code, 'bad-task');
+  assert.equal(actions.addTask({ type: 'task', assignee: 12, productId: 'p-kurta', stageId: 'k-cut', qty: 0, date: '2026-12-01' }).code, 'bad-task');
+  assert.equal(actions.addTask({ type: 'sale', productId: 'p-kurta', qty: 5 }).code, 'bad-task', 'only tasks');
+  assert.equal(state.ledger.length, n + 1);
+});
+
+test('task by text: read back, ✅ adds the task once; a stranger cannot', async () => {
+  const b = await bot();
+  try {
+    const n = b.state.ledger.filter((e) => e.type === 'task').length;
+    await b.say('रमेश, 200 कुर्ते की कटाई आज करो', 9999);
+    assert.equal(b.mock.sent().length, 0);
+    await b.say('रमेश को टास्क दो');
+    assert.match(b.mock.sent().at(-1).text, /कौन सा काम/);
+    await b.say('200 कुर्ते की कटाई आज');
+    const c = b.mock.sent().at(-1);
+    assert.match(c.text, /रमेश को काम: कॉटन कुर्ता \(डिज़ाइन 3\) की 200 पीस कटाई/);
+    assert.ok(c.reply_markup);
+    assert.equal(b.state.ledger.filter((e) => e.type === 'task').length, n, 'nothing before ✅');
+    await b.press(c, 0, 9999);
+    assert.equal(b.state.ledger.filter((e) => e.type === 'task').length, n);
+    await b.press(c, 0);
+    await b.press(c, 0);
+    const tasks = b.state.ledger.filter((e) => e.type === 'task');
+    assert.equal(tasks.length, n + 1, 'saved exactly once');
+    assert.deepEqual([tasks.at(-1).assignee, tasks.at(-1).stageId, tasks.at(-1).qty], [12, 'k-cut', 200]);
+    assert.match(b.lastEdit().text, /पुराना/);
   } finally {
     b.close();
   }

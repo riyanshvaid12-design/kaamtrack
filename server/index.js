@@ -387,10 +387,24 @@ app.post('/api/worker/task', (req, res) => {
 // ---------- owner voice assistant: optional AI fallback (only with GROQ_API_KEY) ----------
 mountAi(app, () => state, requireOwner);
 mountUnderstand(app, () => state, requireOwner);
-// The owner can also PLACE an order, a purchase or a sale from Telegram (saved only on ✅). Setup
-// saves go through checkSetup, as /api/setup. No Telegram alert for these: the owner just did it.
+// The owner can also PLACE an order, a purchase, a sale or a task from Telegram (saved only on ✅).
+// Setup saves go through checkSetup (as /api/setup); a task goes through checkShape + applyRules
+// (as /api/event). No Telegram alert for these: the owner just did it.
+function appendOwnerEvent(fields) {
+  const incoming = { id: `e-tg-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, ts: Date.now(), ...fields };
+  if (checkShape(incoming)) return { ok: false, code: 'malformed' };
+  const verdict = applyRules(incoming, state);
+  if (!verdict.ok) return { ok: false, code: verdict.code };
+  const event = { ...stampEvent(state, verdict.event), receivedAt: Date.now() };
+  delete event.held;
+  storage.appendEvent(event); // disk first, then memory
+  state.ledger.push(event);
+  broadcast('event', { event });
+  return { ok: true, event };
+}
 const ownerActions = createOwnerActions({
   getState: () => state,
+  appendEvent: appendOwnerEvent,
   saveSetup(next) {
     const error = checkSetup(next);
     if (error) return error;
