@@ -211,7 +211,7 @@ app.post('/api/event', (req, res) => {
   storage.appendEvent(event); // disk first, then memory — never acknowledge an unsaved entry
   state.ledger.push(event);
   broadcast('event', { event });
-  telegram?.notifyEvent(event); // sales only, never production entries
+  telegram?.notifyEvent(event); // sales, and production problems / finished tasks
   res.status(201).json({ ok: true, event });
 });
 
