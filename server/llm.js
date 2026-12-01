@@ -102,8 +102,10 @@ const note = (e) => {
 
 async function tryAll(kind, timeoutMs, send, label) {
   const t0 = Date.now();
+  // Providers resting after an earlier failure are tried last: say so, or a skipped one looks silent.
+  const resting = providers(kind).filter((p) => isResting(kind, p)).map((p) => p.id);
   const { fails, ...r } = await tryAllInner(kind, timeoutMs, send, label);
-  note({ label, provider: r.provider ?? null, ms: Date.now() - t0, ok: r.ok, code: r.ok ? undefined : `${r.code}${r.status ? ' ' + r.status : ''}`, ...(fails ? { fails } : {}) });
+  note({ label, provider: r.provider ?? null, ms: Date.now() - t0, ok: r.ok, code: r.ok ? undefined : `${r.code}${r.status ? ' ' + r.status : ''}`, ...(fails ? { fails } : {}), ...(resting.length ? { resting } : {}) });
   return r;
 }
 
@@ -192,6 +194,44 @@ export async function speechToText(makeForm, groqModel, { timeoutMs = 6000 } = {
   } catch {
     return { ok: false, code: 'error' };
   }
+}
+
+/**
+ * Owner's "Test AI" button: one tiny JSON request to EACH chat provider, no fallback, no resting.
+ * Resolves [{ id, ok, ms, status?, why? }] (vendor error text, never the key).
+ */
+export async function testProviders({ timeoutMs = 8000 } = {}) {
+  const body = {
+    model: (process.env.GROQ_ENTRY_MODEL || 'openai/gpt-oss-20b').trim(),
+    temperature: 0,
+    max_tokens: 300,
+    reasoning_effort: 'low',
+    include_reasoning: false,
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: 'Return JSON only: {"ok": true}' },
+      { role: 'user', content: 'test' },
+    ],
+  };
+  return Promise.all(
+    providers('chat').map(async (p) => {
+      const t0 = Date.now();
+      try {
+        const res = await fetch(p.url, {
+          method: 'POST',
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p.key}` },
+          body: JSON.stringify(forVendor(body, p)),
+        });
+        const text = String((await res.text().catch(() => '')) ?? '');
+        if (res.ok) return { id: p.id, ok: true, ms: Date.now() - t0, ...(p.model ? { model: p.model } : {}) };
+        return { id: p.id, ok: false, ms: Date.now() - t0, status: res.status, why: text.replace(/\s+/g, ' ').slice(0, 200), ...(p.model ? { model: p.model } : {}) };
+      } catch (e) {
+        const timeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+        return { id: p.id, ok: false, ms: Date.now() - t0, why: timeout ? 'timeout' : 'network error' };
+      }
+    }),
+  );
 }
 
 /** For the log line at start-up: how many backups are ready (no keys shown). */

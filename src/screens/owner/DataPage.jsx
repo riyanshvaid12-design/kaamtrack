@@ -119,6 +119,15 @@ function VoiceLogCard() {
   const { state } = useStore();
   const en = state.lang === 'en';
   const [log, setLog] = useState(null);
+  const [aiTest, setAiTest] = useState(null);
+  const testAi = async () => {
+    setAiTest({ busy: true });
+    try {
+      setAiTest(await api.aiTest());
+    } catch {
+      setAiTest({ ok: false });
+    }
+  };
   const load = async () => {
     try {
       setLog(await api.voiceLog());
@@ -140,7 +149,21 @@ function VoiceLogCard() {
           : `सर्वर तक पहुँची हर रिकॉर्डिंग, नई सबसे ऊपर: Whisper ने क्या लिखा और कितना समय लगा। ${log?.model ? `मॉडल: ${log.model}।` : ''}`
       }
     >
-      <Button onClick={load}>{en ? 'Refresh' : 'फिर से देखें'}</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={load}>{en ? 'Refresh' : 'फिर से देखें'}</Button>
+        <Button onClick={testAi} disabled={aiTest?.busy}>{aiTest?.busy ? '…' : en ? 'Test AI brains' : 'AI दिमाग़ जाँचें'}</Button>
+      </div>
+      {aiTest && !aiTest.busy && (
+        <ul className="mt-2 space-y-0.5 text-xs">
+          {!aiTest.ok && <li className="text-red-700">{en ? 'Test failed to run.' : 'जाँच नहीं हो सकी।'}</li>}
+          {(aiTest.results ?? []).map((x) => (
+            <li key={x.id} className={`break-words ${x.ok ? 'text-emerald-700' : 'text-red-700'}`}>
+              {x.ok ? '✓' : '✗'} <b>{x.id}</b>
+              {x.model ? ` (${x.model})` : ''} {x.ms} ms{x.ok ? '' : ` — ${x.status ?? ''} ${x.why ?? ''}`}
+            </li>
+          ))}
+        </ul>
+      )}
       {log?.brain?.length > 0 && (
         <p className="mt-2 text-xs text-slate-600">
           {en ? 'AI brain order: ' : 'AI दिमाग़ का क्रम: '}
@@ -152,7 +175,7 @@ function VoiceLogCard() {
           {en ? 'Last AI answers: ' : 'पिछले AI जवाब: '}
           {log.ai
             .slice(0, 8)
-            .map((a) => `${a.provider ?? '✗'} ${a.ms} ms${a.ok ? '' : ` (${a.code})`}`)
+            .map((a) => `${a.provider ?? '✗'} ${a.ms} ms${a.ok ? '' : ` (${a.code})`}${a.resting?.length ? ` [${en ? 'resting' : 'आराम पर'}: ${a.resting.join(', ')}]` : ''}`)
             .join(' · ')}
         </p>
       )}

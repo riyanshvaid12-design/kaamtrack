@@ -14,7 +14,7 @@
 //        OR X-Worker-Id + X-Worker-Token (an approved worker's phone). ?lang=hi|en
 import express from 'express';
 import './ai.js'; // loads .env
-import { aiLogEntries, hasProvider, providers, speechToText } from './llm.js';
+import { aiLogEntries, hasProvider, providers, speechToText, testProviders } from './llm.js';
 import { ttsEnabled } from './tts.js';
 
 // large-v3 (not turbo): clearly better at Hindi numbers ("डेढ़ सौ" → 150, not "1.520"), ~0.1 s slower (tested 2026-11-30).
@@ -216,6 +216,12 @@ export function mountStt(app, { who, getState, requireOwner }) {
     app.get('/api/voice/log', requireOwner, (req, res) => {
       res.set('Cache-Control', 'no-store');
       res.json({ ok: true, model: MODEL(), whisper: sttEnabled(), brain: providers('chat').map((p) => p.id), entries: voiceLogEntries(), ai: aiLogEntries().filter((e) => e.label !== 'whisper') });
+    });
+  // Owner: "Test AI" — one tiny request to every brain (Gemini, each Groq key, …) and what each said.
+  if (requireOwner)
+    app.post('/api/voice/ai-test', requireOwner, async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      res.json({ ok: true, results: await testProviders() });
     });
   // A phone tells the log about a clip that never reached Whisper (silence, or the browser took over).
   app.post('/api/voice/event', express.json({ limit: '4kb' }), (req, res) => {
