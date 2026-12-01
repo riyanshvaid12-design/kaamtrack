@@ -14,8 +14,9 @@
 //        OR X-Worker-Id + X-Worker-Token (an approved worker's phone). ?lang=hi|en
 import express from 'express';
 import './ai.js'; // loads .env
-import { aiLogEntries, hasProvider, providers, speechToText } from './llm.js';
+import { aiLogEntries, hasProvider, providers, speechToText, testProviders } from './llm.js';
 import { ttsEnabled } from './tts.js';
+import { liveEnabled, testLive } from './live.js';
 
 // large-v3 (not turbo): clearly better at Hindi numbers ("डेढ़ सौ" → 150, not "1.520"), ~0.1 s slower (tested 2026-11-30).
 const MODEL = () => (process.env.GROQ_STT_MODEL || 'whisper-large-v3').trim();
@@ -194,7 +195,7 @@ export function logVoice(entry) {
   voiceLog.push({ at: new Date().toISOString(), ...entry });
   if (voiceLog.length > LOG_MAX) voiceLog.splice(0, voiceLog.length - LOG_MAX);
   const e = voiceLog[voiceLog.length - 1];
-  console.log(`[voice] ${e.kind} ${e.who ?? ''} ${e.code ?? ''} ${e.ms != null ? e.ms + 'ms' : ''} ${e.text != null ? JSON.stringify(e.text) : ''}`.replace(/s+/g, ' ').trim());
+  console.log(`[voice] ${e.kind} ${e.who ?? ''} ${e.code ?? ''} ${e.ms != null ? e.ms + 'ms' : ''} ${e.text != null ? JSON.stringify(e.text) : ''}`.replace(/\s+/g, ' ').trim());
 }
 export const voiceLogEntries = () => voiceLog.slice().reverse();
 const metaOf = (q) => {
@@ -217,6 +218,13 @@ export function mountStt(app, { who, getState, requireOwner }) {
       res.set('Cache-Control', 'no-store');
       res.json({ ok: true, model: MODEL(), whisper: sttEnabled(), brain: providers('chat').map((p) => p.id), entries: voiceLogEntries(), ai: aiLogEntries().filter((e) => e.label !== 'whisper') });
     });
+  // Owner: "Test AI" — one tiny request to every brain (Gemini, each Groq key, …) and what each said.
+  if (requireOwner)
+    app.post('/api/voice/ai-test', requireOwner, async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      const [chat, live] = await Promise.all([testProviders(), testLive()]);
+      res.json({ ok: true, results: [...chat, live] });
+    });
   // A phone tells the log about a clip that never reached Whisper (silence, or the browser took over).
   app.post('/api/voice/event', express.json({ limit: '4kb' }), (req, res) => {
     if (!perIpEvents(req.ip)) return res.status(429).json({ ok: false });
@@ -228,7 +236,7 @@ export function mountStt(app, { who, getState, requireOwner }) {
 
   app.get('/api/voice/status', (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, whisper: sttEnabled(), wispr: wisprEnabled(), tts: ttsEnabled() });
+    res.json({ ok: true, whisper: sttEnabled(), wispr: wisprEnabled(), tts: ttsEnabled(), live: liveEnabled() });
   });
 
   app.post(

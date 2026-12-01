@@ -136,7 +136,7 @@ export async function askAi(question, state, lang = 'hi', ip = '', facts = null)
   if (!q) return { ok: false, code: 'bad-question' };
   // facts: the app's own exact answer (rules), which the AI only says in a natural way → the fast model.
   const f = typeof facts === 'string' ? facts.trim().slice(0, 1200) : '';
-  const model = f ? (process.env.GROQ_FAST_MODEL || 'qwen/qwen3.8-27b').trim() : MODEL();
+  const model = f ? (process.env.GROQ_FAST_MODEL || 'openai/gpt-oss-20b').trim() : MODEL();
   if (!allowed(ip)) return { ok: false, code: 'busy' };
 
   const r = await chat(

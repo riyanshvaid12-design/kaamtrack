@@ -6,7 +6,7 @@
 //   POST /api/voice/speak    (owner PIN or an approved worker's token) → audio/wav | { ok:false, code }
 import express from 'express';
 
-const KEY = () => (process.env.GEMINI_API_KEY || '').trim();
+const KEY = () => (process.env.GEMINI_API_KEY || '').trim().replace(/^(['"])(.*)\1$/, '$2');
 const MODEL = () => (process.env.GEMINI_TTS_MODEL || 'gemini-2.5-flash-preview-tts').trim();
 const VOICE = () => (process.env.GEMINI_TTS_VOICE || 'Kore').trim(); // a warm, clear prebuilt voice
 const TIMEOUT_MS = () => Number(process.env.GEMINI_TTS_TIMEOUT_MS) || 8000;

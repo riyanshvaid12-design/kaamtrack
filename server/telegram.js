@@ -18,6 +18,7 @@
 //   POST /api/owner/telegram/test        sends a test message
 //   POST /api/owner/telegram/disconnect  forgets the saved chat (Telegram itself is untouched)
 import crypto from 'node:crypto';
+import { productionAlerts } from './prodAlerts.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { eveningSummary, summaryDue } from '../src/lib/eveningSummary.js';
@@ -317,6 +318,8 @@ export function createTelegram({ dataDir, getState, now = () => new Date(), brai
   /** A ledger event was saved: only sales are sent (never production entries). */
   function notifyEvent(event) {
     if (event?.type === 'sale' && !event.held) send(saleText(getState(), event));
+    // Production problems (many rejects, short handover, odd count) and finished tasks, as they happen.
+    else for (const line of productionAlerts(getState(), event)) send(line);
   }
 
   const stop = () => {

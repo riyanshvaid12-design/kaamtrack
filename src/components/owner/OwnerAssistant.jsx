@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../lib/store.jsx';
 import { answerOwner, detectLang, greetingBoth, suggestions, toSpeech } from '../../lib/ownerAssistant.js';
 import { isNewOrder, mergeOrder, missingOf, orderRow, orderSpeech, parseOrderFields, parseYesNo } from '../../lib/ownerOrder.js';
-import { LOCALES, ensureMicPermission, listen, recognitionSupported, setVoiceAuth, speak, stopAll } from '../../lib/voice.js';
+import { LOCALES, ensureMicPermission, listen, micSupported, setVoiceAuth, speak, stopAll } from '../../lib/voice.js';
 import { DEFAULT_PIN, ownerPin } from '../../lib/sync.js';
 import { purchaseAnswer, purchaseRow, purchaseSpeech, purchaseTurn } from '../../lib/voicePurchase.js';
 import { approvalReply, pendingWorkers, stagesText } from '../../lib/workerJoin.js';
@@ -18,7 +18,9 @@ import { isNewDesign, setupTurn } from '../../lib/voiceSetup.js';
 import { joinUi } from '../../lib/i18nJoin.js';
 import { localName } from '../../lib/i18n.js';
 import { IconMic, IconX } from '../icons.jsx';
-import { ownerCloud, refreshCloudStatus, useAiVoice } from '../../lib/cloudVoice.js';
+import { liveReady, markLiveDown, ownerCloud, refreshCloudStatus, useAiVoice } from '../../lib/cloudVoice.js';
+import { fetchLiveToken, liveSupported, prepareLiveAudio, startLive } from '../../lib/liveAgent.js';
+import { OWNER_TOOLS, ownerSystem } from '../../lib/liveOwner.js';
 import AiVoiceBadge from '../AiVoiceBadge.jsx';
 
 // The business module (sales / stock / orders) is optional: used when present, otherwise the
@@ -268,7 +270,12 @@ export default function OwnerAssistant() {
     [],
   );
 
+  // The running Gemini Live session, if any (one at a time).
+  const liveRef = useRef(null);
+
   const halt = () => {
+    liveRef.current?.close('stop');
+    liveRef.current = null;
     run.current += 1;
     stopAll();
     setPhase('idle');
@@ -276,9 +283,17 @@ export default function OwnerAssistant() {
   };
 
   /** Answer one question (spoken or typed). Returns true when the owner said goodbye. */
+  // Gemini Live calls respond() as a tool: then nothing is spoken or shown here — the reply text is
+  // collected and handed back to Gemini, which says it in its own voice.
+  const collect = useRef(null);
+  const botSay = (m) => (collect.current ? collect.current.push(m.text) : add(m));
+  const say = (speech, locale) => (collect.current ? Promise.resolve() : speak(speech, locale));
+  const phaseTo = (p) => !collect.current && setPhase(p);
+
   async function respond(question, alive) {
-    add({ from: 'me', text: question });
-    setPhase('thinking');
+    if (!collect.current) add({ from: 'me', text: question });
+    const useAi = aiOn && !collect.current; // under Gemini Live, Gemini words the answer itself
+    phaseTo('thinking');
     // A new design and its stages by voice ("naya design kurta pajama, code 12 … stage: katai 10, silai 25").
     if (setupFlow.current || (isNewDesign(question) && !orderFlow.current && !purchaseFlow.current && !taskFlow.current)) {
       const flowLang = setupFlow.current?.lang ?? detectLang(question, lang);
@@ -286,30 +301,30 @@ export default function OwnerAssistant() {
       if (r) {
         if (r.save) addProduct(r.save.product);
         setupFlow.current = r.flow;
-        add({ from: 'bot', text: r.say });
+        botSay({ from: 'bot', text: r.say });
         if (!alive()) return true;
-        setPhase('speaking');
-        await speak(toSpeech(r.say, flowLang), LOCALES[flowLang]);
+        phaseTo('speaking');
+        await say(toSpeech(r.say, flowLang), LOCALES[flowLang]);
         return false;
       }
     }
     // A sale ("…bech di") is handled first and by the rules alone: instant, and never read as a new order.
     const sale = saleFlow.current || isOwnerSale(question) ? saleStep(question) : null;
     if (sale) {
-      add({ from: 'bot', text: sale.text });
+      botSay({ from: 'bot', text: sale.text });
       if (!alive()) return true;
-      setPhase('speaking');
-      await speak(toSpeech(sale.text, sale.lang), LOCALES[sale.lang]);
+      phaseTo('speaking');
+      await say(toSpeech(sale.text, sale.lang), LOCALES[sale.lang]);
       return false;
     }
     // "godown mein 38 kg resham hai" / "galle mein 12,400 hai": a count, checked against the books.
     const count = !orderFlow.current && !purchaseFlow.current && !taskFlow.current ? countTurn(question, getLatest(), { lang: detectLang(question, lang) }) : null;
     if (count) {
       setBusiness({ counts: withCount(getLatest().business, count.record).counts });
-      add({ from: 'bot', text: count.say });
+      botSay({ from: 'bot', text: count.say });
       if (!alive()) return true;
-      setPhase('speaking');
-      await speak(toSpeech(count.say, detectLang(question, lang)), LOCALES[detectLang(question, lang)]);
+      phaseTo('speaking');
+      await say(toSpeech(count.say, detectLang(question, lang)), LOCALES[detectLang(question, lang)]);
       return false;
     }
     // With Groq on, let the AI read an order said in everyday words ("Sharma ji ko 500 saree chahiye").
@@ -318,11 +333,11 @@ export default function OwnerAssistant() {
     const early = answerOwner(question, getLatest(), { lang, biz });
     const quiet = Boolean(purchaseFlow.current || taskFlow.current || orderFlow.current);
     const askEarly =
-      aiOn && !quiet && !['bye', 'hello', 'empty'].includes(early.intent)
+      useAi && !quiet && !['bye', 'hello', 'empty'].includes(early.intent)
         ? askServerAi(question, early.lang, early.intent === 'unknown' ? null : early.text)
         : null;
     let ai = null;
-    if (aiOn && !purchaseFlow.current && !taskFlow.current && !orderFlow.current?.confirming) {
+    if (useAi && !purchaseFlow.current && !taskFlow.current && !orderFlow.current?.confirming) {
       ai = await understandServer(question, orderFlow.current);
       if (!alive()) return true;
     }
@@ -331,10 +346,10 @@ export default function OwnerAssistant() {
         ? orderStep(question, ai)
         : (taskStep(question) ?? approvalStep(question) ?? purchaseStep(question) ?? (purchaseFlow.current || taskFlow.current ? null : orderStep(question, ai)));
     if (step) {
-      add({ from: 'bot', text: step.text });
+      botSay({ from: 'bot', text: step.text });
       if (!alive()) return true;
-      setPhase('speaking');
-      await speak(toSpeech(step.text, step.lang), LOCALES[step.lang]);
+      phaseTo('speaking');
+      await say(toSpeech(step.text, step.lang), LOCALES[step.lang]);
       return false;
     }
     // "रेशम कितना बचा है?" / "इस महीने Shah Yarn से कितना लिया?" — raw material by item or supplier.
@@ -342,10 +357,10 @@ export default function OwnerAssistant() {
     // "आज के टास्क कहाँ तक पहुँचे?" — each worker's task progress.
     const material = taskAnswer(question, getLatest(), qLang) ?? purchaseAnswer(question, getLatest(), qLang);
     if (material) {
-      add({ from: 'bot', text: material });
+      botSay({ from: 'bot', text: material });
       if (!alive()) return true;
-      setPhase('speaking');
-      await speak(toSpeech(material, qLang), LOCALES[qLang]);
+      phaseTo('speaking');
+      await say(toSpeech(material, qLang), LOCALES[qLang]);
       return false;
     }
     const r = early;
@@ -353,26 +368,98 @@ export default function OwnerAssistant() {
     // AI brain first (when Groq is on): it answers in a natural, human way. When the rules already
     // worked the answer out, those exact numbers go along as facts the AI must keep. Any AI failure →
     // the rules' answer as before. Greetings and goodbye stay instant.
-    if (aiOn && !['bye', 'hello', 'empty'].includes(r.intent)) {
+    if (useAi && !['bye', 'hello', 'empty'].includes(r.intent)) {
       const ai = await (askEarly ?? askServerAi(question, r.lang, r.intent === 'unknown' ? null : r.text));
       if (!alive()) return true;
       if (ai) [text, speech] = [ai, toSpeech(ai, r.lang)];
     }
-    add({ from: 'bot', text, ai: text !== r.text });
+    botSay({ from: 'bot', text, ai: text !== r.text });
     if (!alive()) return true;
-    setPhase('speaking');
-    await speak(speech, LOCALES[r.lang]);
+    phaseTo('speaking');
+    await say(speech, LOCALES[r.lang]);
     return r.end;
   }
 
   /** Greet (optional), then listen → answer → listen … until stopped. */
+  async function converseLive(audio, alive, greet) {
+    const headers = ownerCloud(ownerPin.get() ?? DEFAULT_PIN).headers;
+    await refreshCloudStatus();
+    if (!alive() || !liveReady()) return false;
+    const live = await fetchLiveToken(headers);
+    if (!alive() || !live) return false;
+    const st = getLatest();
+    const waiting = pendingWorkers(st.workers)[0];
+    if (waiting) approvalFocus.current = waiting.id;
+    let session = null;
+    try {
+      session = await startLive({
+        audio,
+        live,
+        system: ownerSystem({ state: st, lang }),
+        tools: OWNER_TOOLS,
+        runTool: async (name, args) => {
+          if (name !== 'owner_do') return { ok: false, problem: `unknown tool ${name}` };
+          const sentence = String(args?.sentence ?? '').trim().slice(0, 400);
+          if (!sentence) return { ok: false, problem: 'empty sentence' };
+          collect.current = [];
+          let bye = false;
+          let reply = '';
+          try {
+            bye = await respond(sentence, () => true);
+          } finally {
+            reply = (collect.current ?? []).join(' ');
+            collect.current = null;
+          }
+          if (bye) setTimeout(() => session?.close('bye'), 5000);
+          return { ok: true, reply: reply || '(no answer)' };
+        },
+        onTurn: (who, text) => add({ from: who === 'me' ? 'me' : 'bot', text }),
+        onState: (p) => alive() && setPhase(p),
+        idleMs: 45000,
+        greet: greet
+          ? `[The owner just opened the assistant. Greet them in one short warm line and ask how you can help.${waiting ? ` Also tell them a new worker, ${localName(waiting, lang) || `#${waiting.id}`}, is waiting for approval, and ask if you should approve.` : ''}]`
+          : null,
+      });
+    } catch (e) {
+      if (e?.code === 'denied') {
+        add({ from: 'bot', text: c.denied, tone: 'warn' });
+        setPhase('idle');
+        return true;
+      }
+      markLiveDown(); // Gemini Live did not open: the old pipeline for a few minutes
+      return false;
+    }
+    if (!alive()) {
+      session.close('cancel');
+      return true;
+    }
+    liveRef.current = session;
+    cue('listen');
+    await session.done;
+    if (liveRef.current === session) liveRef.current = null;
+    if (alive()) {
+      setPhase('idle');
+      setInterim('');
+    }
+    return true;
+  }
+
   async function converse({ greet }) {
+    // Inside the tap (iPhone): sound for Gemini Live, used only if Live really opens.
+    const audio = liveSupported && !liveRef.current ? prepareLiveAudio() : null;
     // Gemini's voice for the greeting too (it needs to know who is asking, like the mic does).
     setVoiceAuth(ownerCloud(ownerPin.get() ?? DEFAULT_PIN).headers);
     refreshCloudStatus();
     const id = ++run.current;
     const alive = () => run.current === id;
     stopAll();
+    if (audio) {
+      setPhase('thinking');
+      if (await converseLive(audio, alive, greet)) return;
+      audio.out.close?.().catch?.(() => {});
+      audio.inp.close?.().catch?.(() => {});
+      if (!alive()) return;
+    }
 
     if (greet) {
       const parts = greetingBoth(lang, state.business?.owner);
@@ -394,7 +481,7 @@ export default function OwnerAssistant() {
         if (!alive()) return;
       }
     }
-    if (!recognitionSupported) {
+    if (!micSupported) {
       if (!messages.some((m) => m.text === c.noMic)) add({ from: 'bot', text: c.noMic, tone: 'warn' });
       setPhase('idle');
       return;

@@ -285,3 +285,12 @@ test('a phone locked to one worker ignores another ID heard later', () => {
   assert.match(r, /गीता/);
   assert.doesNotMatch(r, /रमेश/);
 });
+
+test('a stage the design does not have ("डिज़ाइन 7, काम कटाई") is said plainly, then that design’s stages are asked', () => {
+  const c = chat({ ledger: woven });
+  c.say('0042');
+  const r = c.say('डिज़ाइन 7 कटाई 50 पीस');
+  assert.match(r, /डिजाइन 7 में कटाई का काम नहीं होता/);
+  assert.match(r, /कौन सा काम\?.*बुनाई/);
+  assert.match(c.say('बुनाई'), /गीता, बुनाई, डिजाइन 7, 50 सही/);
+});

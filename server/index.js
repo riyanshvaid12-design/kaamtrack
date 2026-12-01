@@ -44,6 +44,7 @@ import { workbook } from './xlsx.js';
 import { exportBook } from '../src/lib/exportBook.js';
 import { createTelegram } from './telegram.js';
 import { mountEntryUnderstand, mountUnderstand } from './understand.js';
+import { mountLive } from './live.js';
 import { createWorkerAccess } from './workerAccess.js';
 import { canConfirmPurchases, canPurchase, checkSignup, isPending, isRejected, signupWorker } from '../src/lib/workerJoin.js';
 import { buildPurchase, confirmPatch } from '../src/lib/voicePurchase.js';
@@ -210,7 +211,7 @@ app.post('/api/event', (req, res) => {
   storage.appendEvent(event); // disk first, then memory — never acknowledge an unsaved entry
   state.ledger.push(event);
   broadcast('event', { event });
-  telegram?.notifyEvent(event); // sales only, never production entries
+  telegram?.notifyEvent(event); // sales, and production problems / finished tasks
   res.status(201).json({ ok: true, event });
 });
 
@@ -412,6 +413,7 @@ const voiceWho = {
 mountStt(app, voiceWho);
 mountTts(app, { who: voiceWho.who, log: logVoice });
 mountEntryUnderstand(app, voiceWho);
+mountLive(app, voiceWho);
 
 // ---------- read-only stock / sales / orders views ----------
 const RANGES = new Set(['today', 'yesterday', 'week', 'month', 'all']);

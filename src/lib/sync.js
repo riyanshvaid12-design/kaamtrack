@@ -76,6 +76,7 @@ export const api = {
   telegramTest: () => request('/api/owner/telegram/test', { method: 'POST' }),
   telegramDisconnect: () => request('/api/owner/telegram/disconnect', { method: 'POST' }),
   voiceLog: () => request('/api/voice/log'),
+  aiTest: () => request('/api/voice/ai-test', { method: 'POST', body: '{}', timeout: 15000 }),
   telegramBriefing: (lang = 'hi') => request('/api/owner/telegram/briefing', { method: 'POST', body: JSON.stringify({ lang }) }),
   workerPurchase: (body) => request('/api/worker/purchase', { method: 'POST', body: JSON.stringify(body) }),
   workerTask: (body) => request('/api/worker/task', { method: 'POST', body: JSON.stringify(body) }),
