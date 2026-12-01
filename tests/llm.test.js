@@ -122,8 +122,8 @@ test('llm: with a Gemini key Gemini answers first (thinking off); AI_PRIMARY=gro
   );
   assert.equal(r.provider, 'gemini');
   assert.match(sent.url, /generativelanguage/);
-  assert.equal(sent.body.model, 'gemini-2.5-flash');
-  assert.equal(sent.body.reasoning_effort, 'none');
+  assert.equal(sent.body.model, 'gemini-3.8-flash');
+  assert.equal(sent.body.reasoning_effort, 'low');
   assert.equal('include_reasoning' in sent.body, false);
   process.env.AI_PRIMARY = 'groq';
   assert.deepEqual(LLM.providers('chat').map((p) => p.id), ['groq1', 'gemini']);

@@ -5,7 +5,7 @@
 //   1. GROQ_API_KEY, then GROQ_API_KEY_2 … GROQ_API_KEY_9, and any in GROQ_API_KEYS (comma-separated)
 //   2. AI_FALLBACK_URL + AI_FALLBACK_KEY + AI_FALLBACK_MODEL   (any OpenAI-compatible chat endpoint:
 //      Cerebras, OpenRouter, Together, …)                      — chat only
-//   3. GEMINI_API_KEY  (+ GEMINI_MODEL, default gemini-2.5-flash) — chat only
+//   3. GEMINI_API_KEY  (+ GEMINI_MODEL, default gemini-3.8-flash) — chat only
 //   4. OPENAI_API_KEY  (+ OPENAI_MODEL, default gpt-4.1-mini; OPENAI_STT_MODEL, default whisper-1)
 //
 // A provider that answers 429 (limit), 401/403 (bad key), 404 (model gone), 5xx or a network error is
@@ -44,7 +44,7 @@ export function providers(kind = 'chat') {
         key: gem,
         url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
         // Flash, not Pro: Pro takes seconds per answer, too slow for a live voice turn.
-        model: (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim(),
+        model: (process.env.GEMINI_MODEL || 'gemini-3.8-flash').trim(),
       };
       // With a Gemini key, Gemini is the brain FIRST (warmer, more human replies); Groq is the backup.
       // AI_PRIMARY=groq keeps Groq first.
@@ -84,7 +84,7 @@ function forVendor(body, p) {
   if (p.vendor === 'groq') return body;
   const { reasoning_effort, include_reasoning, ...rest } = body;
   // Gemini 2.5 Flash "thinks" by default (slow): off for live voice. GEMINI_THINKING=low|medium turns it on.
-  if (p.vendor === 'gemini') return { ...rest, model: p.model, reasoning_effort: (process.env.GEMINI_THINKING || 'none').trim() };
+  if (p.vendor === 'gemini') return { ...rest, model: p.model, reasoning_effort: (process.env.GEMINI_THINKING || 'low').trim() };
   return { ...rest, model: p.model };
 }
 
