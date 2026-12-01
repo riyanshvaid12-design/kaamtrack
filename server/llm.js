@@ -102,8 +102,8 @@ const note = (e) => {
 
 async function tryAll(kind, timeoutMs, send, label) {
   const t0 = Date.now();
-  const r = await tryAllInner(kind, timeoutMs, send, label);
-  note({ label, provider: r.provider ?? null, ms: Date.now() - t0, ok: r.ok, code: r.ok ? undefined : `${r.code}${r.status ? ' ' + r.status : ''}` });
+  const { fails, ...r } = await tryAllInner(kind, timeoutMs, send, label);
+  note({ label, provider: r.provider ?? null, ms: Date.now() - t0, ok: r.ok, code: r.ok ? undefined : `${r.code}${r.status ? ' ' + r.status : ''}`, ...(fails ? { fails } : {}) });
   return r;
 }
 
@@ -114,27 +114,38 @@ async function tryAllInner(kind, timeoutMs, send, label) {
   const order = [...all.filter((p) => !isResting(kind, p)), ...all.filter((p) => isResting(kind, p))];
   const deadline = Date.now() + timeoutMs + Math.min(timeoutMs, 4000); // a little extra time for a backup
   let last = { ok: false, code: 'error' };
+  const fails = [];
+  const done = (r) => (fails.length ? { ...r, fails } : r);
   for (const [i, p] of order.entries()) {
     const left = deadline - Date.now();
     if (i > 0 && left < 400) break; // the first provider always gets its full time
     const perTry = i === 0 ? timeoutMs : Math.min(timeoutMs, left);
     try {
       const res = await send(p, AbortSignal.timeout(perTry));
-      if (res.ok) return { ok: true, res, provider: p.id };
-      console.warn(`[ai] ${label}: ${p.id} answered ${res.status}`);
+      if (res.ok) return done({ ok: true, res, provider: p.id });
+      // Why it failed, for the owner's Voice log (the vendor's short error text; never the key).
+      let why = '';
+      try {
+        why = String((await res.text()) ?? '').replace(/\s+/g, ' ').slice(0, 160);
+      } catch {
+        /* no body */
+      }
+      console.warn(`[ai] ${label}: ${p.id} answered ${res.status} ${why}`);
+      fails.push(`${p.id} ${res.status}${why ? `: ${why}` : ''}`);
       last = { ok: false, code: 'error', status: res.status };
       // A 400 from one vendor (e.g. a field it doesn't know) may still work at another vendor.
       const nextVendor = order[i + 1]?.vendor;
-      if (!RETRY(res.status) && !(res.status === 400 && nextVendor && nextVendor !== p.vendor)) return last;
+      if (!RETRY(res.status) && !(res.status === 400 && nextVendor && nextVendor !== p.vendor)) return done(last);
       rest(kind, p, res.status, res.headers?.get?.('retry-after'));
     } catch (e) {
       const timeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
       console.warn(`[ai] ${label}: ${p.id} ${timeout ? 'timed out' : 'failed'}`);
+      fails.push(`${p.id} ${timeout ? 'timeout' : 'network'}`);
       last = { ok: false, code: timeout ? 'timeout' : 'error' };
       rest(kind, p, 0);
     }
   }
-  return last;
+  return done(last);
 }
 
 /**
