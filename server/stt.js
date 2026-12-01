@@ -194,7 +194,7 @@ export function logVoice(entry) {
   voiceLog.push({ at: new Date().toISOString(), ...entry });
   if (voiceLog.length > LOG_MAX) voiceLog.splice(0, voiceLog.length - LOG_MAX);
   const e = voiceLog[voiceLog.length - 1];
-  console.log(`[voice] ${e.kind} ${e.who ?? ''} ${e.code ?? ''} ${e.ms != null ? e.ms + 'ms' : ''} ${e.text != null ? JSON.stringify(e.text) : ''}`.replace(/s+/g, ' ').trim());
+  console.log(`[voice] ${e.kind} ${e.who ?? ''} ${e.code ?? ''} ${e.ms != null ? e.ms + 'ms' : ''} ${e.text != null ? JSON.stringify(e.text) : ''}`.replace(/\s+/g, ' ').trim());
 }
 export const voiceLogEntries = () => voiceLog.slice().reverse();
 const metaOf = (q) => {

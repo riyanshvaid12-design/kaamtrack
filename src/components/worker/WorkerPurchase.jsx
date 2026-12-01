@@ -88,7 +88,7 @@ export default function WorkerPurchase({ worker }) {
       setPhase('listening');
       let heard;
       try {
-        heard = await listen({ lang: LOCALES[lang], cloud: workerCloud(worker, workerToken.get()), silenceMs: 3500, startTimeoutMs: 8000, maxMs: 25000, onInterim: setInterim, onStart: () => cue('listen') });
+        heard = await listen({ lang: LOCALES[lang], cloud: workerCloud(worker, workerToken.get()), silenceMs: 1500, startTimeoutMs: 8000, maxMs: 25000, onInterim: setInterim, onStart: () => cue('listen') });
       } catch {
         add('app', J.micNo, 'warn');
         break;

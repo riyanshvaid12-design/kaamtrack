@@ -2,7 +2,7 @@
 //   identify → speak (or keypad) → ask ONE missing thing at a time → validate →
 //   READ BACK → "हाँ" saves (append to ledger) / "नहीं" redoes → duplicate guard.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LOCALES, ensureMicPermission, finishListening, listen, recognitionSupported, setVoiceAuth, speak, stopAll } from './voice.js';
+import { LOCALES, ensureMicPermission, finishListening, listen, micSupported, setVoiceAuth, speak, stopAll } from './voice.js';
 import { parseReport, parseYesNo } from './parse.js';
 import {
   findDuplicate,
@@ -188,7 +188,7 @@ export function useReportSession() {
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json', ...auth.headers },
         body: JSON.stringify({ text, ...(midEntry ? { context: entryContext(c, d0) } : {}) }),
-        signal: AbortSignal.timeout?.(15000), // Gemini first, then Groq: wait for the AI, the rules are the last resort
+        signal: AbortSignal.timeout?.(5000), // at most 5 s for the AI; then the rules
       });
       r = await res.json();
     } catch {
@@ -643,7 +643,8 @@ export function useReportSession() {
   };
 
   /** One utterance (voice or typed). */
-  const handleText = (text) => {
+  // said: the worker's own words when text is the AI's clean version (the audit keeps what was SAID).
+  const handleText = (text, said = text) => {
     const c = ctx();
     const { t } = c;
     setOutcome(null);
@@ -737,7 +738,7 @@ export function useReportSession() {
         party: pick('party'),
         orderId: pick('orderId'),
         sizeId: freshSale ? null : prev.sizeId,
-        raw: [...prev.raw, text],
+        raw: [...prev.raw, said],
       },
       c.products,
     );
@@ -822,7 +823,7 @@ export function useReportSession() {
           lang: LOCALES[lang],
           cloud: cloudAuth(),
           // Workers stop to think mid-sentence ("डिज़ाइन सात … बुनाई के पचास"): 1.6 s of silence cut them off.
-          silenceMs: 3500,
+          silenceMs: 1500,
           onInterim: (s) => alive() && setTranscript(s),
           onStart: () => alive() && cue('listen'),
           ...(autoWait ? { startTimeoutMs: AUTO_SAVE_MS } : {}),
@@ -862,7 +863,7 @@ export function useReportSession() {
         addTurn('me', text);
         const plain = await aiEntryText(text); // loose speech → a sentence the rules read (or null)
         if (!alive()) return;
-        result = handleText(plain ?? text);
+        result = handleText(plain ?? text, text);
       }
       misses = result.progressed ? 0 : misses + 1;
       const stuck = !result.done && misses >= MAX_MISSES;
@@ -881,7 +882,7 @@ export function useReportSession() {
     stopAll();
     const result = fn();
     if (!(await say(result.speech, token))) return;
-    if (!result.done && voice && recognitionSupported) startVoice();
+    if (!result.done && voice && micSupported) startVoice();
     else setPhase('idle');
   };
 

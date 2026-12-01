@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../lib/store.jsx';
 import { answerOwner, detectLang, greetingBoth, suggestions, toSpeech } from '../../lib/ownerAssistant.js';
 import { isNewOrder, mergeOrder, missingOf, orderRow, orderSpeech, parseOrderFields, parseYesNo } from '../../lib/ownerOrder.js';
-import { LOCALES, ensureMicPermission, listen, recognitionSupported, setVoiceAuth, speak, stopAll } from '../../lib/voice.js';
+import { LOCALES, ensureMicPermission, listen, micSupported, setVoiceAuth, speak, stopAll } from '../../lib/voice.js';
 import { DEFAULT_PIN, ownerPin } from '../../lib/sync.js';
 import { purchaseAnswer, purchaseRow, purchaseSpeech, purchaseTurn } from '../../lib/voicePurchase.js';
 import { approvalReply, pendingWorkers, stagesText } from '../../lib/workerJoin.js';
@@ -394,7 +394,7 @@ export default function OwnerAssistant() {
         if (!alive()) return;
       }
     }
-    if (!recognitionSupported) {
+    if (!micSupported) {
       if (!messages.some((m) => m.text === c.noMic)) add({ from: 'bot', text: c.noMic, tone: 'warn' });
       setPhase('idle');
       return;

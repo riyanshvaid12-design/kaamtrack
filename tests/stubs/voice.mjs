@@ -2,6 +2,7 @@
 export const spoken = [];
 export const LOCALES = { hi: 'hi-IN', en: 'en-IN' };
 export const recognitionSupported = false;
+export const micSupported = false;
 export const ensureMicPermission = async () => ({ ok: false, code: 'unsupported' });
 export const listen = async () => null;
 export const speak = async (text) => {

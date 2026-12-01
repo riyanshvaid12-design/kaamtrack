@@ -8,12 +8,15 @@
 //  - we finish after ~2.5 s of silence, on the "Done" button, or at a hard time limit;
 //  - every event/error is published to a small diagnostics store shown on screen.
 import { useSyncExternalStore } from 'react';
-import { cloudReady, markCloudDown, recordClip, refreshCloudStatus, reportVoice, toWav16k, transcribeClip, ttsReady, wisprReady } from './cloudVoice.js';
+import { cloudReady, markCloudDown, recordClip, recorderSupported, refreshCloudStatus, reportVoice, toWav16k, transcribeClip, ttsReady, wisprReady } from './cloudVoice.js';
 
 const hasWindow = typeof window !== 'undefined';
 const Recognition = hasWindow ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
 
 export const recognitionSupported = Boolean(Recognition);
+// The mic works with the browser's recogniser OR by recording for the server (Whisper / Gemini Live):
+// Firefox and in-app browsers have no recogniser but can record.
+export const micSupported = Boolean(Recognition) || recorderSupported;
 export const synthesisSupported = hasWindow && 'speechSynthesis' in window;
 export const supported = recognitionSupported;
 export const LOCALES = { hi: 'hi-IN', en: 'en-IN' };
@@ -41,7 +44,7 @@ let micGranted = false;
  * Resolves { ok: true } or { ok: false, code: 'unsupported'|'insecure'|'denied'|'no-mic'|'mic-error' }.
  */
 export async function ensureMicPermission() {
-  if (!Recognition) return { ok: false, code: fail('unsupported').code };
+  if (!Recognition && !recorderSupported) return { ok: false, code: fail('unsupported').code };
   if (hasWindow && window.isSecureContext === false) return { ok: false, code: fail('insecure').code };
   if (micGranted || !navigator.mediaDevices?.getUserMedia) return { ok: true };
   try {
@@ -435,7 +438,13 @@ async function speakGemini(text, lang) {
     playing = session;
     a.onended = () => finish(true);
     a.onerror = () => finish(false);
-    const guard = setTimeout(() => finish(true), 4000 + text.length * 150);
+    // Wait for the WHOLE clip (a long reply ran past a fixed guess and the mic heard the app itself).
+    let guard = setTimeout(() => finish(true), 30000);
+    a.onloadedmetadata = () => {
+      if (!Number.isFinite(a.duration) || a.duration <= 0) return;
+      clearTimeout(guard);
+      guard = setTimeout(() => finish(true), a.duration * 1000 + 1500);
+    };
     a.src = url;
     const p = a.play();
     p?.catch?.(() => finish(false)); // blocked (no tap yet) → built-in voice
