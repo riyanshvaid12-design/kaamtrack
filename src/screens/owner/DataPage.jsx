@@ -156,6 +156,12 @@ function VoiceLogCard() {
             .join(' · ')}
         </p>
       )}
+      {log?.ai?.some((a) => a.fails?.length) && (
+        <p className="mt-1 break-words text-xs text-red-700">
+          {en ? 'Last AI failure: ' : 'पिछली AI गड़बड़ी: '}
+          {log.ai.find((a) => a.fails?.length).fails.join(' · ')}
+        </p>
+      )}
       {log && !log.ok && <p className="mt-2 text-xs text-red-700">{en ? 'Could not load the log.' : 'लॉग नहीं खुल सका।'}</p>}
       {log?.ok && !rows.length && <p className="mt-2 text-xs text-slate-500">{en ? 'Nothing yet — speak into any mic, then refresh.' : 'अभी कुछ नहीं — कोई भी माइक बोलकर फिर देखें।'}</p>}
       {rows.length > 0 && (
