@@ -744,6 +744,8 @@ export function useReportSession() {
         text = await listen({
           lang: LOCALES[lang],
           cloud: cloudAuth(),
+          // Workers stop to think mid-sentence ("डिज़ाइन सात … बुनाई के पचास"): 1.6 s of silence cut them off.
+          silenceMs: 3500,
           onInterim: (s) => alive() && setTranscript(s),
           onStart: () => alive() && cue('listen'),
           ...(autoWait ? { startTimeoutMs: AUTO_SAVE_MS } : {}),
