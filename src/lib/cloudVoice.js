@@ -47,6 +47,7 @@ export function refreshCloudStatus(force = false) {
       status.whisper = Boolean(b?.whisper);
       status.wispr = Boolean(b?.wispr);
       status.tts = Boolean(b?.tts);
+      status.live = Boolean(b?.live);
     })
     .catch(() => {
       status.whisper = false;
@@ -427,3 +428,7 @@ export async function toWav16k(blob) {
 
 /** Does the server speak with Gemini's voice? */
 export const ttsReady = () => status.tts;
+/** The server can open Gemini Live sessions (GEMINI_API_KEY set). A failed session pauses it a while. */
+let liveDownUntil = 0;
+export const liveReady = () => Boolean(status.live) && Date.now() >= liveDownUntil;
+export const markLiveDown = (ms = 3 * 60000) => (liveDownUntil = Date.now() + ms);

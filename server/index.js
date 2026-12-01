@@ -44,6 +44,7 @@ import { workbook } from './xlsx.js';
 import { exportBook } from '../src/lib/exportBook.js';
 import { createTelegram } from './telegram.js';
 import { mountEntryUnderstand, mountUnderstand } from './understand.js';
+import { mountLive } from './live.js';
 import { createWorkerAccess } from './workerAccess.js';
 import { canConfirmPurchases, canPurchase, checkSignup, isPending, isRejected, signupWorker } from '../src/lib/workerJoin.js';
 import { buildPurchase, confirmPatch } from '../src/lib/voicePurchase.js';
@@ -412,6 +413,7 @@ const voiceWho = {
 mountStt(app, voiceWho);
 mountTts(app, { who: voiceWho.who, log: logVoice });
 mountEntryUnderstand(app, voiceWho);
+mountLive(app, voiceWho);
 
 // ---------- read-only stock / sales / orders views ----------
 const RANGES = new Set(['today', 'yesterday', 'week', 'month', 'all']);

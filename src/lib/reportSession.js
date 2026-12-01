@@ -25,7 +25,9 @@ import { lockedWorker, setLockedWorker, workerToken } from './workerLock.js';
 import { canPurchase, ownStages } from './workerJoin.js';
 import { purchaseKind } from './voicePurchase.js';
 import { taskProgressSpeech } from './voiceTask.js';
-import { workerCloud } from './cloudVoice.js';
+import { liveReady, markLiveDown, refreshCloudStatus, workerCloud } from './cloudVoice.js';
+import { fetchLiveToken, liveSupported, prepareLiveAudio, startLive } from './liveAgent.js';
+import { WORKER_TOOLS, makeWorkerTools, workerSystem } from './liveWorkerTools.js';
 
 // Each phone is locked to its worker after a one-time pick (see workerLock.js).
 const loadWorker = lockedWorker;
@@ -766,6 +768,8 @@ export function useReportSession() {
 
   // ---------- voice ----------
   const cancel = useCallback(() => {
+    ref.current.live?.close('cancel');
+    ref.current.live = null;
     ref.current.token += 1;
     setAutoUntil(null);
     stopAll();
@@ -780,13 +784,86 @@ export function useReportSession() {
     return ref.current.token === token;
   };
 
+  /**
+   * Gemini Live: one session hears, understands the whole talk, saves through the checked tools and
+   * talks back. Resolves true when it ran (the old loop is not needed), false to use the old loop.
+   */
+  const runLive = async (audio, alive) => {
+    const auth = cloudAuth();
+    const workerId = ref.current.identity;
+    const st = getLatest();
+    const worker = (st?.workers ?? []).find((w) => w.id === workerId);
+    if (!audio || !auth || !worker) return false;
+    await refreshCloudStatus();
+    if (!alive() || !liveReady()) return false;
+    const live = await fetchLiveToken(auth.headers);
+    if (!alive() || !live) return false;
+    const lang = st.lang === 'en' ? 'en' : 'hi';
+    let lastHeard = '';
+    const products = workableProducts(st.products);
+    let session;
+    try {
+      session = await startLive({
+        audio,
+        live,
+        system: workerSystem({ worker, products, lang, mine: ownStages(worker, products) }),
+        tools: WORKER_TOOLS,
+        runTool: async (name, args) => {
+          const r = await makeWorkerTools({ getState: getLatest, workerId, appendEvent, lang, heard: () => lastHeard })(name, args);
+          if (r.ok && name !== 'today_summary') {
+            cue('saved');
+            setOutcome('saved');
+            setMessage({ tone: 'ok', text: `${r.said ?? ''} ${STRINGS[lang].saved}`.trim() });
+          } else if (!r.ok) setMessage({ tone: 'error', text: r.problem ?? '' });
+          return r;
+        },
+        onTurn: (who, text) => {
+          if (who === 'me') {
+            lastHeard = text;
+            setTranscript(text);
+          }
+          addTurn(who, text);
+        },
+        onState: (s) => alive() && setPhase(s === 'speaking' ? 'speaking' : s === 'thinking' ? 'heard' : 'listening'),
+      });
+    } catch (e) {
+      if (e?.code === 'denied') {
+        setMessage({ tone: 'error', text: STRINGS[lang].micErrors?.denied ?? STRINGS[lang].micError });
+        return true; // no mic at all: the old loop would fail the same way
+      }
+      markLiveDown(); // Gemini Live did not open: the old pipeline for a few minutes
+      return false;
+    }
+    if (!alive()) {
+      session.close('cancel');
+      return true;
+    }
+    ref.current.live = session;
+    cue('listen');
+    setMessage({ tone: 'info', text: STRINGS[lang].speakEntry });
+    await session.done;
+    if (ref.current.live === session) ref.current.live = null;
+    if (alive()) setPhase('idle');
+    return true;
+  };
+
   /** Hands-free loop: listen → handle → speak, until saved/refused or stuck. */
   const startVoice = async () => {
+    // Inside the tap (iPhone needs it): sound for Gemini Live, used only if Live really opens.
+    const fresh = ref.current.asking == null && ref.current.pending == null && ref.current.identity != null;
+    const audio = fresh && liveSupported && !ref.current.live ? prepareLiveAudio() : null;
     setVoiceAuth(cloudAuth()?.headers); // so replies can use Gemini's voice
     const token = ++ref.current.token;
     ref.current.voiceMode = true;
     const alive = () => ref.current.token === token;
     stopAll();
+    if (audio) {
+      setPhase('listening');
+      if (await runLive(audio, alive)) return;
+      audio.out.close?.().catch?.(() => {});
+      audio.inp.close?.().catch?.(() => {});
+      if (!alive()) return;
+    }
 
     // Ask for the mic explicitly so a block/unsupported browser gets a clear message, not silence.
     setPhase('listening');
