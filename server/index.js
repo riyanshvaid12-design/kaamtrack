@@ -43,6 +43,7 @@ import { answerOwnerText } from './ownerBrain.js';
 import { workbook } from './xlsx.js';
 import { exportBook } from '../src/lib/exportBook.js';
 import { createTelegram } from './telegram.js';
+import { createOwnerActions } from './ownerActions.js';
 import { mountEntryUnderstand, mountUnderstand } from './understand.js';
 import { mountLive } from './live.js';
 import { createWorkerAccess } from './workerAccess.js';
@@ -386,10 +387,24 @@ app.post('/api/worker/task', (req, res) => {
 // ---------- owner voice assistant: optional AI fallback (only with GROQ_API_KEY) ----------
 mountAi(app, () => state, requireOwner);
 mountUnderstand(app, () => state, requireOwner);
+// The owner can also PLACE an order, a purchase or a sale from Telegram (saved only on ✅). Setup
+// saves go through checkSetup, as /api/setup. No Telegram alert for these: the owner just did it.
+const ownerActions = createOwnerActions({
+  getState: () => state,
+  saveSetup(next) {
+    const error = checkSetup(next);
+    if (error) return error;
+    storage.saveSetup(next);
+    Object.assign(state, next);
+    broadcast('setup', { setup: next });
+    return null;
+  },
+});
 // The owner can also ask by Telegram text or voice note: the same brain, the same Whisper.
 const telegram = createTelegram({
   dataDir: DATA_DIR,
   getState: () => state,
+  actions: ownerActions,
   brain: {
     answer: (text) => answerOwnerText(text, state, { lang: state.business?.lang === 'en' ? 'en' : 'hi' }),
     transcribe: (audio, mime) => transcribe(audio, mime, { lang: 'hi', prompt: vocabularyPrompt(state, 'hi') }),

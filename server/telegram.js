@@ -23,7 +23,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { eveningSummary, summaryDue } from '../src/lib/eveningSummary.js';
 import { minutesOf, summaryTime } from '../src/lib/voiceTask.js';
-import { itemLabel } from '../src/lib/voicePurchase.js';
+import { itemLabel, purchaseSpeech, purchaseTurn } from '../src/lib/voicePurchase.js';
+import { isNewOrder, mergeOrder, missingOf, orderSpeech, parseOrderFields } from '../src/lib/ownerOrder.js';
+import { isOwnerSale, saleTurn } from '../src/lib/ownerSale.js';
+import { parseYesNo } from '../src/lib/parse.js';
 
 const TOKEN = () => (process.env.TELEGRAM_BOT_TOKEN || '').trim();
 const API = () => process.env.TELEGRAM_API_URL || 'https://api.telegram.org';
@@ -66,6 +69,10 @@ const HELP_TEXT = [
   '• स्टॉक कितना है? रेशम कितना बचा?',
   '• इस हफ़्ते की मज़दूरी?  • आज के टास्क?',
   '/briefing — आज का सारांश अभी (शाम को अपने-आप भी आता है)',
+  'लिखवाइए भी (✅ दबाने पर ही दर्ज होता है):',
+  '• नया ऑर्डर Sharma, डिज़ाइन 7, 500 पीस, 20 तारीख तक',
+  '• 40 किलो रेशम ख़रीदा Shah Yarn से 600 रुपये किलो',
+  '• Gupta ji को 10 साड़ी बेची 850 रुपये',
 ].join(String.fromCharCode(10));
 
 const inr = (v) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(v) || 0);
@@ -106,8 +113,10 @@ const dayKey = (d = new Date()) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.g
 /**
  * brain (optional): { answer(text) → Promise<string>, transcribe(buffer, mime) → Promise<{ok,text}> }.
  * Without it the bot only sends alerts.
+ * actions (optional): server/ownerActions.js. With it the owner can also PLACE an order, a purchase
+ * or a sale (text or voice note); it is saved only after the owner taps ✅. Owner chat only.
  */
-export function createTelegram({ dataDir, getState, now = () => new Date(), brain = null }) {
+export function createTelegram({ dataDir, getState, now = () => new Date(), brain = null, actions = null }) {
   const file = path.join(dataDir, 'telegram.json');
   let saved = {};
   try {
@@ -140,17 +149,171 @@ export function createTelegram({ dataDir, getState, now = () => new Date(), brai
     return botName;
   }
 
-  /** Send to the owner's chat. Resolves true/false; never throws. */
-  async function send(text) {
+  /** Send to the owner's chat (optionally with buttons). Resolves true/false; never throws. */
+  async function send(text, buttons = null) {
     const id = chatId();
     if (!telegramEnabled() || !id || !text) return false;
     try {
-      await call('sendMessage', { chat_id: id, text: String(text).slice(0, 4000), disable_web_page_preview: true });
+      const markup = buttons?.length ? { reply_markup: { inline_keyboard: buttons.map((row) => row.map((b) => ({ text: b.label, callback_data: remember(b.act) }))) } } : {};
+      await call('sendMessage', { chat_id: id, text: String(text).slice(0, 4000), disable_web_page_preview: true, ...markup });
       return true;
     } catch (e) {
       console.warn('[telegram] send failed:', e.message);
       return false;
     }
+  }
+
+  // ---------- the owner places an order, a purchase or a sale (text or voice note) ----------
+  // The same conversations as the owner's voice assistant (ownerOrder.js, voicePurchase.js,
+  // ownerSale.js). When everything is known the bot reads it back with ✅ / ❌ buttons; only ✅ saves,
+  // and ownerActions checks it again against the current data first.
+  //
+  // A button carries only a short random key; what it saves is kept here (and in telegram.json, so a
+  // restart doesn't break it). A key works once: it is forgotten as soon as it is pressed.
+  const MAX_ACTIONS = 200;
+  function remember(act) {
+    saved.actions ??= {};
+    const key = crypto.randomBytes(6).toString('base64url');
+    saved.actions[key] = { ...act, at: Date.now() };
+    const keys = Object.keys(saved.actions);
+    if (keys.length > MAX_ACTIONS) for (const k of keys.slice(0, keys.length - MAX_ACTIONS)) delete saved.actions[k];
+    save();
+    return key;
+  }
+
+  function forget(pair) {
+    if (!pair || !saved.actions) return;
+    for (const [k, a] of Object.entries(saved.actions)) if (a.pair === pair) delete saved.actions[k];
+    save();
+  }
+
+  const FLOW_MS = 10 * 60 * 1000;
+  let active = null; // { kind: 'order'|'purchase'|'sale', flow, until }
+  const CANCEL = /^(\/cancel|cancel|रद्द|रहने दो|नहीं|nahi|no|बस)(\s|$|[।.!])/i;
+  const NOTHING = '⚠️ जानकारी अधूरी या गलत है, कुछ नहीं लिखा। फिर से भेजिए।';
+  const PROBLEM = {
+    'bad-order': NOTHING,
+    'bad-purchase': NOTHING,
+    'bad-sale': NOTHING,
+    'not-enough-stock': '⚠️ इतना तैयार माल अब नहीं है, बिक्री नहीं लिखी। फिर से भेजिए।',
+    'order-closed': '⚠️ यह ख़रीद ऑर्डर अब खुला नहीं है, कुछ नहीं लिखा।',
+    expired: 'ℹ️ यह बटन पुराना है या पहले ही दबाया जा चुका है। कुछ नया नहीं लिखा।',
+  };
+
+  /** A customer order, step by step (as the voice assistant asks). */
+  function orderTurn(flow, text, st) {
+    const products = st?.products ?? [];
+    const body = text.replace(/^\/order(@\w+)?\s*/i, '');
+    let f;
+    if (!flow) {
+      if (!/^\/order\b/i.test(text) && !isNewOrder(text)) return null;
+      f = { draft: parseOrderFields(body, { products, now: now() }), tries: 0, asking: null };
+    } else f = { ...flow, draft: mergeOrder(flow.draft, body, { products, now: now(), asking: flow.asking }) };
+    const miss = missingOf(f.draft);
+    if (miss.length) {
+      if (++f.tries > 3) return { flow: null, say: orderSpeech('hi', 'gaveUp') };
+      f.asking = miss[0];
+      return { flow: f, say: orderSpeech('hi', 'ask', { draft: f.draft }) };
+    }
+    if (actions.checkOrder(f.draft)) return { flow: null, say: NOTHING };
+    return { flow: { ...f, confirming: true }, say: orderSpeech('hi', 'confirm', { draft: f.draft, products }) };
+  }
+  const TURN = {
+    sale: (flow, text, st) => saleTurn(flow, text, st, { lang: 'hi' }),
+    purchase: (flow, text, st) => purchaseTurn(flow, text, st, { lang: 'hi' }),
+    order: orderTurn,
+  };
+
+  /** One owner message. Resolves true when it was about placing something (and was answered). */
+  async function placeTurn(text) {
+    const st = getState();
+    if (active && Date.now() > active.until) active = null;
+    if (active && CANCEL.test(text.trim()) && !/\d/.test(text)) {
+      forget(active.pair); // a read-back's buttons stop working once the owner cancels
+      active = null;
+      await send('ठीक है, रद्द कर दिया। कुछ नहीं लिखा।');
+      return true;
+    }
+    if (active?.flow?.confirming) {
+      // Saving is only by the ✅ button, so a typed "हाँ" can never save twice.
+      if (parseYesNo(text) === 'yes') {
+        await send('👆 ऊपर ✅ बटन दबाइए (या "रद्द" लिखिए)।');
+        return true;
+      }
+      active = null; // something new: start over (the read-back above still has its own buttons)
+    }
+    let kind = active?.kind ?? null;
+    let r = null;
+    if (active) r = TURN[kind](active.flow, text, st);
+    else {
+      // As in the app: a sale first ("…bech di"), then a purchase, then a new customer order.
+      for (const k of ['sale', 'purchase', 'order']) {
+        if (k === 'sale' && !isOwnerSale(text)) continue;
+        r = TURN[k](null, text, st);
+        if (r) {
+          kind = k;
+          break;
+        }
+      }
+    }
+    if (!r) return false;
+    if (r.flow?.confirming) {
+      const pair = crypto.randomBytes(6).toString('base64url');
+      active = { kind, flow: r.flow, pair, until: Date.now() + FLOW_MS };
+      await send(`📝 ${r.say}`, [[{ label: '✅ लिखो', act: { kind, flow: r.flow, pair, yes: true } }, { label: '❌ रद्द', act: { kind, flow: r.flow, pair, yes: false } }]]);
+      return true;
+    }
+    active = r.flow ? { kind, flow: r.flow, until: Date.now() + FLOW_MS } : null;
+    await send(r.flow ? `${r.say}\n(रद्द करने के लिए "रद्द" लिखिए)` : r.say || NOTHING);
+    return true;
+  }
+
+  /** ✅ on a read-back: save through ownerActions. Sync on purpose: two quick taps can't both run. */
+  function commit(act) {
+    if (!act.yes) return { ok: true, text: '❌ ठीक है, कुछ नहीं लिखा।' };
+    const st = getState();
+    if (act.kind === 'order') {
+      const r = actions.addOrder(act.flow.draft);
+      return r.ok ? { ok: true, text: `✅ ${orderSpeech('hi', 'saved', { number: r.row.number })}` } : r;
+    }
+    if (act.kind === 'purchase') {
+      const done = purchaseTurn(act.flow, 'हाँ', st, { lang: 'hi' });
+      if (!done?.save) return { ok: false, code: 'bad-purchase' };
+      const r = actions.addPurchase(done.save);
+      return r.ok ? { ok: true, text: `✅ ${purchaseSpeech('hi', 'saved', { flow: done.done, row: r.row })}` } : r;
+    }
+    if (act.kind === 'sale') {
+      const done = saleTurn(act.flow, 'हाँ', st, { lang: 'hi' });
+      if (!done?.save) return { ok: false, code: 'bad-sale' };
+      const r = actions.addSale(done.save);
+      return r.ok ? { ok: true, text: `✅ ${done.say}` } : r;
+    }
+    return { ok: false, code: 'expired' };
+  }
+
+  async function handleCallback(cq) {
+    const from = String(cq.message?.chat?.id ?? '');
+    if (!actions || !chatId() || from !== chatId()) return; // only the owner's own chat may press
+    const key = String(cq.data ?? '');
+    const act = saved.actions?.[key];
+    let r;
+    if (!act) r = { ok: false, code: 'expired' };
+    else {
+      forget(act.pair); // both buttons of this read-back are spent, whichever was pressed
+      if (active?.pair === act.pair) active = null;
+      try {
+        r = commit(act);
+      } catch (e) {
+        console.warn('[telegram] save failed:', e.message);
+        r = { ok: false, code: 'error' };
+      }
+    }
+    const line = r.ok ? r.text : PROBLEM[r.code] ?? '⚠️ नहीं हो सका। ऐप में देखें।';
+    call('answerCallbackQuery', { callback_query_id: cq.id, text: line.slice(0, 190) }).catch(() => {});
+    if (!cq.message?.message_id) return;
+    await call('editMessageText', { chat_id: from, message_id: cq.message.message_id, text: `${String(cq.message.text ?? '').slice(0, 3500)}\n\n${line}`, disable_web_page_preview: true }).catch((e) =>
+      console.warn('[telegram] edit failed:', e.message),
+    );
   }
 
   // ---------- listening to the bot: the connect code, and the owner's questions ----------
@@ -159,6 +322,7 @@ export function createTelegram({ dataDir, getState, now = () => new Date(), brai
   const wait = (ms) => new Promise((r) => setTimeout(r, ms).unref?.());
 
   async function handle(u) {
+    if (u.callback_query) return handleCallback(u.callback_query);
     const msg = u.message;
     if (!msg?.chat) return;
     const from = String(msg.chat.id);
@@ -195,6 +359,7 @@ export function createTelegram({ dataDir, getState, now = () => new Date(), brai
       question = heard = r.text;
     }
     if (!question) return;
+    if (actions && (await placeTurn(question))) return;
     let answer = '';
     try {
       answer = await brain.answer(question);
@@ -213,7 +378,7 @@ export function createTelegram({ dataDir, getState, now = () => new Date(), brai
         let updates = [];
         const t0 = Date.now();
         try {
-          updates = await call('getUpdates', { offset, timeout: 25, allowed_updates: ['message'] }, { timeoutMs: 35000, signal: loopAbort.signal });
+          updates = await call('getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'callback_query'] }, { timeoutMs: 35000, signal: loopAbort.signal });
         } catch (e) {
           if (stopped) break;
           // 409: another copy of the app (a laptop?) is reading the same bot. Back off, don't fight.
