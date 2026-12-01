@@ -55,7 +55,7 @@ const ALIASES = {
   'क्वालिटी चेक': 'qc', 'q c': 'qc', 'weeving': 'weaving', 'weving': 'weaving', 'bunayi': 'bunai', 'bunaayi': 'bunai',
   'rangayi': 'rangai', 'rangaayi': 'rangai', 'kadhayi': 'kadhai', 'kadai': 'kadhai', 'kadaai': 'kadhai', 'karhai': 'kadhai',
   'silayi': 'silai', 'silaai': 'silai', 'katayi': 'katai', 'kataai': 'katai', 'paking': 'packing', 'pakking': 'packing',
-  'quality check': 'qc', 'embroidry': 'embroidery',
+  'quality check': 'qc', 'embroidry': 'embroidery', 'पाकिंग': 'packing', 'पेकिंग': 'packing', 'कटिंग': 'cutting', 'स्टिचिंग': 'stitching',
 };
 
 const DEVANAGARI_DIGITS = '०१२३४५६७८९';
@@ -67,6 +67,7 @@ export function normalizeText(text) {
   s = s.replace(/(\d),(?=\d{2,3}\b)/g, '$1'); // 1,000 → 1000
   s = s.replace(/आई\s*डी/g, 'आईडी').replace(/\bi\.?\s?d\b\.?/g, 'id').replace(/क्यू\s*सी/g, 'क्यूसी');
   s = s.replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ');
+  s = s.replace(/([\p{L}\p{M}]+?)(पीस)(?=\s|$)/gu, '$1 $2'); // Whisper glues the count on: "असीपीस" → "असी पीस"
   s = s.replace(/(\d)(\D)/g, '$1 $2').replace(/(\D)(\d)/g, '$1 $2');
   s = ` ${s.replace(/\s+/g, ' ').trim()} `;
   for (const [from, to] of ALIAS_LIST) s = s.split(` ${from} `).join(` ${to} `);
