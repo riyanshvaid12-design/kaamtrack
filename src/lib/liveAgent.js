@@ -180,6 +180,11 @@ export async function startLive({ audio, live, system, tools, runTool, onTurn, o
     }
     if (msg.toolCall?.functionCalls?.length) {
       onState?.('thinking');
+      // What the worker just said goes out BEFORE the tool runs (the entry keeps their own words).
+      if (meText.trim()) {
+        onTurn?.('me', meText.trim());
+        meText = '';
+      }
       bumpIdle();
       const functionResponses = [];
       for (const fc of msg.toolCall.functionCalls) {
@@ -205,7 +210,10 @@ export async function startLive({ audio, live, system, tools, runTool, onTurn, o
       for (const p of sc.modelTurn?.parts ?? []) {
         if (p.inlineData?.data && /audio/.test(p.inlineData.mimeType ?? 'audio')) playChunk(p.inlineData.data, p.inlineData.mimeType);
       }
-      if (sc.turnComplete) flush();
+      if (sc.turnComplete) {
+        flush();
+        if (!playing.size) onState?.('listening');
+      }
     }
     if (msg.goAway) close('goaway');
   };
