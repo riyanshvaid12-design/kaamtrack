@@ -311,7 +311,8 @@ app.post('/api/join', (req, res) => {
   const worker = signupWorker(body, state.workers);
   saveSetupNow({ ...pickSetup(state), workers: [...state.workers, worker] });
   console.log(`[join] new worker #${worker.id} ${worker.name.hi} — waiting for the owner`);
-  telegram?.notifySignup(worker); // with ✅ / ❌ buttons for the owner
+  telegram?.send(`🆕 नया कारीगर: ${worker.name?.hi || worker.name?.en || `#${worker.id}`} (#${worker.id}) — आपकी मंज़ूरी का इंतज़ार।
+KaamTrack खोलकर मंज़ूर करें।`);
   res.status(201).json({ ok: true, worker, token: access.issueToken(worker.id) });
 });
 
@@ -386,28 +387,16 @@ app.post('/api/worker/task', (req, res) => {
 // ---------- owner voice assistant: optional AI fallback (only with GROQ_API_KEY) ----------
 mountAi(app, () => state, requireOwner);
 mountUnderstand(app, () => state, requireOwner);
-// The owner's ✅ / ❌ buttons and orders from Telegram. Same checks as the app: ledger events go
-// through checkShape + applyRules (as /api/event), setup saves through checkSetup (as /api/setup).
-function appendOwnerEvent(fields) {
-  const incoming = { id: `e-tg-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, ts: Date.now(), ...fields };
-  const shapeError = checkShape(incoming);
-  if (shapeError) return { ok: false, code: 'malformed' };
-  const verdict = applyRules(incoming, state);
-  if (!verdict.ok) return { ok: false, code: verdict.code };
-  const event = { ...stampEvent(state, verdict.event), receivedAt: Date.now() };
-  delete event.held;
-  storage.appendEvent(event);
-  state.ledger.push(event);
-  broadcast('event', { event });
-  return { ok: true, event };
-}
+// The owner can also PLACE an order, a purchase or a sale from Telegram (saved only on ✅). Setup
+// saves go through checkSetup, as /api/setup. No Telegram alert for these: the owner just did it.
 const ownerActions = createOwnerActions({
   getState: () => state,
-  appendEvent: appendOwnerEvent,
   saveSetup(next) {
     const error = checkSetup(next);
     if (error) return error;
-    saveSetupNow(next);
+    storage.saveSetup(next);
+    Object.assign(state, next);
+    broadcast('setup', { setup: next });
     return null;
   },
 });
