@@ -1,5 +1,5 @@
 // What the owner can ADD from Telegram: a customer order, a raw-material purchase (or purchase
-// order / material arrival) and a sale. Nothing is approved, changed or deleted here.
+// order / material arrival), a sale and a task for a worker. Nothing is approved, changed or deleted here.
 //
 // The conversation uses the SAME readers as the owner's voice assistant (ownerOrder.js,
 // voicePurchase.js, ownerSale.js) and the SAME rows their forms make. Each save re-checks the draft
@@ -9,7 +9,8 @@
 // Every save resolves { ok: true, sheet, row } or { ok: false, code }:
 //   codes: bad-order, bad-purchase, bad-sale, not-enough-stock, order-closed, rejected:setup
 //
-// deps: { getState, saveSetup(next) → error|null, now }
+// deps: { getState, saveSetup(next) → error|null, appendEvent(fields) → { ok, code? }, now }
+// (appendEvent runs the same checkShape + applyRules as /api/event; a task is checked by checkTask.)
 import { orderRow } from '../src/lib/ownerOrder.js';
 import { purchaseRow } from '../src/lib/voicePurchase.js';
 import { saleRow } from '../src/lib/ownerSale.js';
@@ -22,7 +23,7 @@ const isText = (s, max) => typeof s === 'string' && s.trim().length > 0 && s.len
 const okRate = (r) => r === '' || r == null || (Number.isFinite(Number(r)) && Number(r) >= 0 && Number(r) <= 1e8);
 const okQty = (q, max = 1e7) => Number.isFinite(q) && q > 0 && q <= max;
 
-export function createOwnerActions({ getState, saveSetup, now = () => new Date() }) {
+export function createOwnerActions({ getState, saveSetup, appendEvent = null, now = () => new Date() }) {
   const add = (sheet, row) => {
     const st = getState();
     const next = { ...Object.fromEntries(SETUP_KEYS.map((k) => [k, st[k] ?? (k === 'business' ? {} : [])])) };
@@ -88,5 +89,12 @@ export function createOwnerActions({ getState, saveSetup, now = () => new Date()
     return add('sales', { id: uid(), ...saleRow(draft, now()), by: 'owner-telegram' });
   }
 
-  return { checkOrder, addOrder, checkPurchase, addPurchase, checkSale, addSale };
+  /** event = what voiceTask.taskTurn hands back on "yes" (one owner-only 'task' ledger event). */
+  function addTask(event) {
+    if (!appendEvent || event?.type !== 'task') return { ok: false, code: 'bad-task' };
+    const r = appendEvent({ ...event, workerId: 0, by: 0, byName: null });
+    return r.ok ? { ok: true, event: r.event } : { ok: false, code: 'bad-task' };
+  }
+
+  return { checkOrder, addOrder, checkPurchase, addPurchase, checkSale, addSale, addTask };
 }
